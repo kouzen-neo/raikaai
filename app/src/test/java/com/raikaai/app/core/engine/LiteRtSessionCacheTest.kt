@@ -27,7 +27,8 @@ class LiteRtSessionCacheTest {
             LiteRtSessionCache.evaluateCacheReuse(
                 cachedSessionId = null,
                 cachedFingerprint = null,
-                cachedHistoryDigests = emptyList(),
+                cachedPrefixCount = 0,
+                cachedPrefixDigest = "",
                 requestedSessionId = "chat_1",
                 requestedFingerprint = fp(),
                 historyPrefix = emptyList(),
@@ -49,7 +50,8 @@ class LiteRtSessionCacheTest {
             LiteRtSessionCache.evaluateCacheReuse(
                 cachedSessionId = "chat_1",
                 cachedFingerprint = fp(),
-                cachedHistoryDigests = listOf(digest),
+                cachedPrefixCount = prefix.size,
+                cachedPrefixDigest = digest,
                 requestedSessionId = "chat_1",
                 requestedFingerprint = fp(),
                 historyPrefix = prefix,
@@ -68,7 +70,8 @@ class LiteRtSessionCacheTest {
             LiteRtSessionCache.evaluateCacheReuse(
                 cachedSessionId = "chat_1",
                 cachedFingerprint = fp(),
-                cachedHistoryDigests = listOf(digest),
+                cachedPrefixCount = prefix.size,
+                cachedPrefixDigest = digest,
                 requestedSessionId = "chat_2",
                 requestedFingerprint = fp(),
                 historyPrefix = prefix,
@@ -81,7 +84,8 @@ class LiteRtSessionCacheTest {
             LiteRtSessionCache.evaluateCacheReuse(
                 cachedSessionId = "chat_1",
                 cachedFingerprint = fp(sys = "old"),
-                cachedHistoryDigests = listOf(digest),
+                cachedPrefixCount = prefix.size,
+                cachedPrefixDigest = digest,
                 requestedSessionId = "chat_1",
                 requestedFingerprint = fp(sys = "new"),
                 historyPrefix = prefix,
@@ -94,7 +98,8 @@ class LiteRtSessionCacheTest {
             LiteRtSessionCache.evaluateCacheReuse(
                 cachedSessionId = "chat_1",
                 cachedFingerprint = fp(),
-                cachedHistoryDigests = listOf(digest),
+                cachedPrefixCount = prefix.size,
+                cachedPrefixDigest = digest,
                 requestedSessionId = "chat_1",
                 requestedFingerprint = fp(),
                 historyPrefix = prefix,
@@ -121,7 +126,8 @@ class LiteRtSessionCacheTest {
             LiteRtSessionCache.evaluateCacheReuse(
                 cachedSessionId = "chat_1",
                 cachedFingerprint = fp(),
-                cachedHistoryDigests = listOf(oldDigest),
+                cachedPrefixCount = oldPrefix.size,
+                cachedPrefixDigest = oldDigest,
                 requestedSessionId = "chat_1",
                 requestedFingerprint = fp(),
                 historyPrefix = editedPrefix,

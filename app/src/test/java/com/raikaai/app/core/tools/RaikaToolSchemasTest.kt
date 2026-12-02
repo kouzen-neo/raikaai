@@ -78,9 +78,8 @@ class RaikaToolSchemasTest {
         assertEquals("function", first.getString("type"))
         assertTrue(first.getJSONObject("function").getString("name").isNotBlank())
 
-        val liteRt = RaikaToolSchemas.toLiteRtOpenApiTools(specs)
-        assertEquals(specs.size, liteRt.size)
-        assertTrue(liteRt.first().getToolDescriptionJsonString().contains("\"parameters\""))
-        assertTrue(liteRt.first().execute("{}").contains("deferred_to_permission_gate"))
+        val openApiStrings = RaikaToolSchemas.toOpenApiJsonStrings(specs)
+        assertEquals(specs.size, openApiStrings.size)
+        assertTrue(openApiStrings.first().contains("\"parameters\""))
     }
 }

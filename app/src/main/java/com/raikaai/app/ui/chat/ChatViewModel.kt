@@ -2301,7 +2301,7 @@ class ChatViewModel(
                 .dropLast(1)
                 .map { PromptBuilder.ChatMessage(it.role, it.content) }
         val specs = activeToolSpecs(ctx.s)
-        val openApiTools = com.raikaai.app.core.tools.RaikaToolSchemas.toLiteRtOpenApiTools(specs)
+        val openApiTools = com.raikaai.app.core.engine.LiteRtToolBridge.toOpenApiTools(specs)
         val toolsSig = com.raikaai.app.core.tools.RaikaToolSchemas.signatureFor(specs)
         val sessionId = ctx.targetChatId ?: "default"
         val turnMessages =
@@ -3193,7 +3193,7 @@ class ChatViewModel(
             val followDeltas =
                 if (s.promptTemplateFormat.equals("auto", ignoreCase = true)) {
                     val specs = activeToolSpecs(s)
-                    val openApiTools = com.raikaai.app.core.tools.RaikaToolSchemas.toLiteRtOpenApiTools(specs)
+                    val openApiTools = com.raikaai.app.core.engine.LiteRtToolBridge.toOpenApiTools(specs)
                     val toolsSig = com.raikaai.app.core.tools.RaikaToolSchemas.signatureFor(specs)
                     val prefixMsgs =
                         followUpHistory.dropLast(1).map {

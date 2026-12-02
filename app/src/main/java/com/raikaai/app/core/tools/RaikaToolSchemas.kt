@@ -1,6 +1,5 @@
 package com.raikaai.app.core.tools
 
-import com.google.ai.edge.litertlm.OpenApiTool
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.raikaai.app.mcp.McpTool
@@ -166,31 +165,25 @@ object RaikaToolSchemas {
         return arr
     }
 
-    /** Formats [specs] into LiteRT-LM [OpenApiTool] wrappers (manual execution via permission gate). */
-    fun toLiteRtOpenApiTools(specs: List<ToolSpec>): List<OpenApiTool> =
+    /**
+     * Formats [specs] into OpenAPI tool description JSON strings.
+     * Kept pure Kotlin/JSON so unit tests run on any JVM without loading native/JDK-25 AAR bytecode.
+     */
+    fun toOpenApiJsonStrings(specs: List<ToolSpec>): List<String> =
         specs.map { spec ->
-            val jsonSchema =
-                buildString {
-                    append("""{"name":""")
-                    append(JSONObject.quote(spec.name))
-                    append(""","description":""")
-                    append(JSONObject.quote(spec.description))
-                    append(""","parameters":""")
-                    val validParams =
-                        runCatching {
-                            JsonParser.parseString(spec.parametersJson).asJsonObject
-                            spec.parametersJson
-                        }.getOrDefault("""{"type":"object","properties":{}}""")
-                    append(validParams)
-                    append("}")
-                }
-            object : OpenApiTool {
-                override fun getToolDescriptionJsonString(): String = jsonSchema
-
-                override fun execute(paramsJsonString: String): String =
-                    // RaikaAI enforces user permission gates (Ask / Auto / Full access)
-                    // before executing tools, so automatic execution is disabled.
-                    """{"status":"deferred_to_permission_gate"}"""
+            buildString {
+                append("""{"name":""")
+                append(JSONObject.quote(spec.name))
+                append(""","description":""")
+                append(JSONObject.quote(spec.description))
+                append(""","parameters":""")
+                val validParams =
+                    runCatching {
+                        JsonParser.parseString(spec.parametersJson).asJsonObject
+                        spec.parametersJson
+                    }.getOrDefault("""{"type":"object","properties":{}}""")
+                append(validParams)
+                append("}")
             }
         }
 

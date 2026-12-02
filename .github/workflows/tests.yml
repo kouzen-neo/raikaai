@@ -52,6 +52,17 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
+      - name: Build Debug APK (x86_64 for Waydroid UI check)
+        run: ./gradlew assembleDebug -PabiFilter=x86_64 --stacktrace
+
+      - name: Upload Waydroid Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: waydroid-debug-apk-x86_64
+          path: app/build/outputs/apk/debug/app-x86_64-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@v4

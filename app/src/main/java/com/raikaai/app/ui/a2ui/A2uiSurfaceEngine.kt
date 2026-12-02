@@ -155,20 +155,22 @@ object A2uiSurfaceEngine {
         val name = obj.optString("name") ?: return null
         val keys = mutableListOf<String>()
         val staticMap = linkedMapOf<String, String>()
-        obj.getAsJsonArray("context")?.forEach { el ->
-            val entry = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
-            val key = entry.optString("key") ?: return@forEach
-            val valObj = entry.getAsJsonObject("value")
-            val path = valObj?.optString("path")
-            if (path != null) {
-                keys.add(path.trimStart('/'))
-            } else {
-                val lit = extractLiteralString(entry.get("value")) ?: valObj?.optString("literalString")
-                if (lit != null) staticMap[key] = lit
+        val ctxEl = obj.get("context")
+        if (ctxEl is JsonArray) {
+            ctxEl.forEach { el ->
+                val entry = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+                val key = entry.optString("key") ?: return@forEach
+                val valObj = entry.get("value")?.takeIf { it.isJsonObject }?.asJsonObject
+                val path = valObj?.optString("path")
+                if (path != null) {
+                    keys.add(path.trimStart('/'))
+                } else {
+                    val lit = extractLiteralString(entry.get("value")) ?: valObj?.optString("literalString")
+                    if (lit != null) staticMap[key] = lit
+                }
             }
-        }
-        obj.getAsJsonObject("context")?.let { ctxObj ->
-            for ((k, v) in ctxObj.entrySet()) {
+        } else if (ctxEl is JsonObject) {
+            for ((k, v) in ctxEl.entrySet()) {
                 val path = (v as? JsonObject)?.optString("path")
                 if (path != null) {
                     keys.add(path.trimStart('/'))

@@ -67,7 +67,8 @@ object LiteRtSessionCache {
     fun evaluateCacheReuse(
         cachedSessionId: String?,
         cachedFingerprint: SessionFingerprint?,
-        cachedHistoryDigests: List<String>,
+        cachedPrefixCount: Int,
+        cachedPrefixDigest: String,
         requestedSessionId: String,
         requestedFingerprint: SessionFingerprint,
         historyPrefix: List<TurnMessage>,
@@ -86,19 +87,19 @@ object LiteRtSessionCache {
         if (tokenBudget > 0 && estimatedUsedTokens >= (tokenBudget * 0.90).toInt()) {
             return CacheDecision.Rebuild("budget_threshold")
         }
-        if (historyPrefix.size < cachedHistoryDigests.size) {
+        if (historyPrefix.size < cachedPrefixCount) {
             return CacheDecision.Rebuild("history_shrunk_or_branched")
         }
-        val prefixToCompare = historyPrefix.take(cachedHistoryDigests.size)
-        val expectedDigest = cachedHistoryDigests.lastOrNull()
-        val actualDigest = if (prefixToCompare.isEmpty()) "" else historyDigest(prefixToCompare)
-        if (cachedHistoryDigests.isNotEmpty() && actualDigest != expectedDigest) {
-            return CacheDecision.Rebuild("prefix_modified")
+        if (cachedPrefixCount > 0) {
+            val prefixToCompare = historyPrefix.take(cachedPrefixCount)
+            if (historyDigest(prefixToCompare) != cachedPrefixDigest) {
+                return CacheDecision.Rebuild("prefix_modified")
+            }
         }
         // Only warm-reuse when the delta since last cached turn is at most 1 assistant
         // + 1 user (or 0 if first incremental follow-up) — if multiple missed turns exist,
         // rebuilding with initialMessages ensures strict parity.
-        val unseenTurns = historyPrefix.size - cachedHistoryDigests.size
+        val unseenTurns = historyPrefix.size - cachedPrefixCount
         if (unseenTurns > 2) {
             return CacheDecision.Rebuild("unseen_turns=$unseenTurns")
         }

@@ -225,7 +225,8 @@ class LiteRtEngineManager private constructor(
         val sessionId: String,
         val fingerprint: LiteRtSessionCache.SessionFingerprint,
         val conversation: Conversation,
-        val historyDigests: MutableList<String>,
+        var prefixCount: Int,
+        var prefixDigest: String,
         var estimatedTokens: Int,
     )
 
@@ -403,7 +404,8 @@ class LiteRtEngineManager private constructor(
                         LiteRtSessionCache.evaluateCacheReuse(
                             cachedSessionId = cur?.sessionId,
                             cachedFingerprint = cur?.fingerprint,
-                            cachedHistoryDigests = cur?.historyDigests.orEmpty(),
+                            cachedPrefixCount = cur?.prefixCount ?: 0,
+                            cachedPrefixDigest = cur?.prefixDigest.orEmpty(),
                             requestedSessionId = sessionId,
                             requestedFingerprint = fingerprint,
                             historyPrefix = historyPrefix,
@@ -468,11 +470,11 @@ class LiteRtEngineManager private constructor(
                                         ),
                                     )
                                 }
-                            val digests =
-                                if (historyPrefix.isEmpty()) mutableListOf()
-                                else mutableListOf(LiteRtSessionCache.historyDigest(historyPrefix))
+                            val digest =
+                                if (historyPrefix.isEmpty()) ""
+                                else LiteRtSessionCache.historyDigest(historyPrefix)
                             val prefixTokens = estimateTokenCount(systemPrompt) + historyPrefix.sumOf { estimateTokenCount(it.content) }
-                            cachedSession = CachedSession(sessionId, fingerprint, conv, digests, prefixTokens)
+                            cachedSession = CachedSession(sessionId, fingerprint, conv, historyPrefix.size, digest, prefixTokens)
                         }
                     }
 
@@ -521,8 +523,8 @@ class LiteRtEngineManager private constructor(
                         } else {
                             cachedSession?.let { cs ->
                                 val nextPrefix = historyPrefix + LiteRtSessionCache.TurnMessage(ChatConstants.ROLE_USER, userTurn)
-                                cs.historyDigests.clear()
-                                cs.historyDigests.add(LiteRtSessionCache.historyDigest(nextPrefix))
+                                cs.prefixCount = nextPrefix.size
+                                cs.prefixDigest = LiteRtSessionCache.historyDigest(nextPrefix)
                                 cs.estimatedTokens += inputTokens + estimateTokenCount(outputText)
                             }
                         }
