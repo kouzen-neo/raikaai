@@ -20,6 +20,11 @@
 -keep class com.raikaai.app.rag.** { *; }
 -keep class com.raikaai.app.artifacts.** { *; }
 -keep class com.raikaai.app.mcp.** { *; }
+-keep class com.raikaai.app.core.agent.** { *; }
+-keep class com.raikaai.app.core.tools.** { *; }
+-keep class com.raikaai.app.core.appfunctions.** { *; }
+-keep class com.raikaai.app.ui.a2ui.** { *; }
+-keep class androidx.appfunctions.** { *; }
 -keep class com.materialkolor.** { *; }
 # WorkManager: ReminderWorker diinstansiasi via reflection oleh WorkerFactory bawaan
 -keep class com.raikaai.app.reminder.ReminderWorker {

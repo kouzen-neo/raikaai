@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.6] - 2026-12-03
+
+### Added
+- **AppFunctions integration**: Android system assistants can search your local knowledge base, remember facts, check your agent workspace status, and run local helper queries through RaikaAI's AppFunctions service.
+- **Interactive A2UI cards**: Assistant responses can render structured interactive `a2ui` cards inline in chat (summary cards, metrics, checklists, forms, and action buttons that feed directly back to the agent).
+- **Hardware NPU option**: Local model loading and server benchmarks support selecting the NPU backend with automatic NPU -> GPU -> CPU fallback on LiteRT.
+- **Responsive tablet navigation**: Large screens (`>= 840dp`) show an adaptive NavigationRail instead of crowded top navigation.
+- **Floating toolbar in Web Preview**: Generated HTML previews include a Material 3 Expressive floating toolbar to reload, save to Downloads, or close.
+
+### Changed
+- **Material 3 Expressive UI**: Updated dialogs, drawers, segmented selectors, expressive motion physics, loading indicators, and split Load/backend button controls while keeping the theme strictly **Light** and **Dark** (plus the optional **Pure Black OLED** toggle).
+- **Smarter local and remote tool loops**: On-device LiteRT keeps a warm conversation KV-cache across turns and uses structured `OpenApiTool` schemas, while remote OpenAI-compatible models use structured `tools` definitions and streamed tool calls when supported.
+- **Hybrid knowledge retrieval**: Knowledge base search now combines BM25 keyword matching with fuzzy character n-gram matching and English/Indonesian synonym expansion.
+- **ML Kit GenAI fallback**: Uses Android AICore local prompting as an optional fallback for quick tasks when no local model file is loaded.
+
 ## [0.5.5] - 2026-11-21
 
 ### Added
