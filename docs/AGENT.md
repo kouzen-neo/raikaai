@@ -51,7 +51,10 @@ history. Sending pictures is the one tool that also works in Roleplay mode.
 
 Models that write tool calls in their own native format (DeepSeek, Qwen, Llama, Mistral, GLM, Kimi,
 gpt-oss, Claude-style) are translated to the app's `<tool_call>` form as the reply arrives
-(`core/remote/NativeToolCalls.kt`), so open-weight models work too.
+(`core/remote/NativeToolCalls.kt`), while OpenAI `tools` schemas and LiteRT `OpenApiTool`
+definitions (`core/tools/RaikaToolSchemas.kt`) provide structured tool calling with automatic fallback.
+
+Interactive surfaces returned inside ```a2ui``` blocks render directly as native Jetpack Compose Material 3 cards (`ui/a2ui/`) so users can fill fields or trigger actions inline. Safe local capabilities (`searchKnowledgeBase`, `rememberFact`, `getWorkspaceStatus`, `askLocalAssistant`) are also exposed to Android's intelligence system via Jetpack AppFunctions (`core/appfunctions/RaikaAppFunctions.kt`).
 
 The agent loop runs tool after tool until the task is done. Tool calls show up as cards in
 the chat; **Settings → Terminal → Tool details** sets how much they show (Quiet, Normal,

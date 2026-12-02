@@ -547,7 +547,7 @@ private fun BenchmarkCard(viewModel: ChatViewModel) {
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "Test inference throughput (TTFT, decode tok/s, GPU vs CPU) directly on your hardware.",
+                "Test inference throughput (TTFT, decode tok/s, NPU vs GPU vs CPU) directly on your hardware.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -558,7 +558,11 @@ private fun BenchmarkCard(viewModel: ChatViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf(ChatConstants.BACKEND_GPU to "GPU (OpenCL Snapdragon)", ChatConstants.BACKEND_CPU to "CPU (Arm NEON)").forEach { (be, label) ->
+                listOf(
+                    ChatConstants.BACKEND_NPU to "NPU (AI)",
+                    ChatConstants.BACKEND_GPU to "GPU (OpenCL)",
+                    ChatConstants.BACKEND_CPU to "CPU (NEON)",
+                ).forEach { (be, label) ->
                     val isSelected = settings.backend.equals(be, ignoreCase = true)
                     Surface(
                         onClick = { viewModel.setBackend(be) },

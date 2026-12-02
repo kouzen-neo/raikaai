@@ -88,9 +88,11 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -343,6 +345,7 @@ internal fun MessageList(
     audioPlayerHelper: AudioPlayerHelper? = null,
     onPreviewHtml: (String) -> Unit = {},
     onPreviewImage: (String) -> Unit = {},
+    onA2uiAction: ((surfaceId: String, actionName: String, payloadJson: String) -> Unit)? = null,
     /** Room for the composer, which floats over the list. */
     bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
     /** Chat bubbles with the character's photo instead of flat replies. */
@@ -430,6 +433,7 @@ internal fun MessageList(
                     onRegenerate = { viewModel.regenerateLastResponse() },
                     onPreviewHtml = onPreviewHtml,
                     onPreviewImage = onPreviewImage,
+                    onA2uiAction = onA2uiAction,
                     bubbles = bubbles,
                     translation = msg.id?.let { viewModel.translations[it] },
                     onTranslate = { viewModel.toggleTranslation(msg) },
@@ -440,8 +444,12 @@ internal fun MessageList(
         // Floating Jump to Bottom action button when user scrolls up
         AnimatedVisibility(
             visible = isScrolledUp,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+            enter =
+                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                    slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 },
+            exit =
+                fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                    slideOutVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp + bottomPadding),
         ) {
             Surface(
@@ -494,6 +502,7 @@ internal fun MessageBubble(
     onRegenerate: () -> Unit,
     onPreviewHtml: (String) -> Unit = {},
     onPreviewImage: (String) -> Unit = {},
+    onA2uiAction: ((surfaceId: String, actionName: String, payloadJson: String) -> Unit)? = null,
     bubbles: Boolean = false,
     translation: ChatViewModel.MessageTranslation? = null,
     onTranslate: (() -> Unit)? = null,
@@ -736,6 +745,7 @@ internal fun MessageBubble(
                             ?: message.content.replace(FAKE_RAN_LINE, "").ifBlank { "…" },
                         enableThinking = enableThinking,
                         onPreviewHtml = onPreviewHtml,
+                        onA2uiAction = onA2uiAction,
                         modifier = mod,
                     )
                 }
@@ -1539,7 +1549,8 @@ private fun EditMessageSheet(
 }
 
 
-/** Spinner, what Raika is doing, and how long it has been going. */
+/** Morphing M3 Expressive indicator, what Raika is doing, and how long it has been going. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun WorkingIndicator(lastContent: String, bubbles: Boolean = false, onStop: () -> Unit = {}) {
     var seconds by remember { mutableIntStateOf(0) }
@@ -1562,9 +1573,8 @@ private fun WorkingIndicator(lastContent: String, bubbles: Boolean = false, onSt
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
     ) {
-        androidx.compose.material3.CircularProgressIndicator(
-            strokeWidth = 2.dp,
-            modifier = Modifier.size(14.dp),
+        LoadingIndicator(
+            modifier = Modifier.size(18.dp),
             color = MaterialTheme.colorScheme.primary,
         )
         Spacer(Modifier.width(10.dp))

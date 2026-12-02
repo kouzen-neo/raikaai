@@ -63,4 +63,11 @@ class MarkdownParsingTest {
         val blocks = parseBlockTypesForTest("`x`\n```kotlin\nval a = 1\n```")
         assertTrue(blocks.any { it.startsWith("CODE_BLOCK") })
     }
+
+    @Test
+    fun a2uiFencedBlockParsesAsA2uiBlock() {
+        val md = "Here is a form:\n```a2ui\n{\"surfaceId\":\"s1\",\"components\":[{\"id\":\"root\",\"component\":\"Text\",\"text\":\"Hi\"}]}\n```"
+        val blocks = parseBlockTypesForTest(md)
+        assertTrue(blocks.any { it.startsWith("A2UI:0:") })
+    }
 }

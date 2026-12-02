@@ -6,10 +6,12 @@ Package: `com.raikaai.app` · Kotlin + Jetpack Compose (Material 3) · minSdk 26
 app/src/main/java/com/raikaai/app/
 ├── MainActivity.kt / App.kt
 ├── core/
-│   ├── agent/                          # AgentConfig (SOUL/AGENTS/MEMORY.md), ChatArchive (chats as Markdown)
+│   ├── agent/                          # AgentConfig (SOUL/AGENTS/MEMORY.md), AgentLoopPolicy, ChatArchive
+│   ├── appfunctions/                   # RaikaAppFunctions (Android Intelligence System integration)
 │   ├── container/                      # ContainerManager (proot, PTY runs, daemons, bundled rootfs), policy
-│   ├── engine/LiteRtEngineManager.kt   # JNI bridge, load/unload, telemetry, thinking-channel wrap
-│   ├── remote/                         # RemoteAiClient (SSE), RemoteProviders (presets, auth headers)
+│   ├── engine/                         # LiteRtEngineManager (stateful KV-cache, NPU/GPU/CPU, OpenApiTool), AiCoreAssistant
+│   ├── remote/                         # RemoteAiClient (SSE + OpenAI tools), RemoteProviders
+│   ├── tools/                          # RaikaToolSchemas (shared JSON schemas for LiteRT & OpenAI tools)
 │   ├── work/BackgroundWorkService.kt   # foreground service + wakelock while replying or running commands
 │   ├── audio/                          # recorder (WAV) + player helpers
 │   └── server/
@@ -29,8 +31,9 @@ app/src/main/java/com/raikaai/app/
     ├── environment/                    # Terminal: AnsiScreen, VtGrid (VT emulator), TerminalGridCanvas
     ├── roleplay/                       # Characters hub (Discover · Mine · Create), roleplay chat
     ├── characters/ / models/ / server/ / skills/ / mcp/ / logs/ / history/ / settings/ / sampler/
-    ├── component/                      # MarkdownText (thinking cards, code blocks), badges, sheets
-    └── theme/                          # MaterialKolor dynamic theming + OLED black
+    ├── a2ui/                           # A2uiSurfaceEngine + Compose M3 A2UI renderer
+    ├── component/                      # MarkdownText (thinking cards, code blocks, A2UI), badges, sheets
+    └── theme/                          # MaterialExpressiveTheme (Light/Dark + OLED, MotionScheme.expressive)
 ```
 
 Outside the app module: `native/raikapty/` (Rust PTY helper shipped as `libraikapty.so`) and
@@ -39,10 +42,11 @@ Outside the app module: `native/raikapty/` (Rust PTY helper shipped as `libraika
 ## Key flows
 
 - **Local send** (`ChatViewModel.sendMessage`): attachments → prompt → `runGenerationPipeline`
-  (`GenerationCtx`: context-fit → RAG → template → `engine.streamResponse` → collect)
-  → thinking-fallback retry (once, no-thinking) → tool-call check → persist/prune.
+  (`GenerationCtx`: context-fit → RAG → stateful `Conversation` KV-cache + `OpenApiTool` or template → `engine.streamConversationTurn` → collect)
+  → thinking-fallback retry (once, no-thinking) → unified tool-call loop → persist/prune.
 - **Regenerate / edit-regen**: same shared pipeline (`streamWithThinkingFallback` / single pass).
-- **Remote send**: OpenAI-compatible SSE via `RemoteAiClient.streamChat`; `reasoning_content`
+- **Remote send**: OpenAI-compatible SSE via `RemoteAiClient.streamChat` with optional `tools` JSON schema
+  and `delta.tool_calls` accumulation (falling back to `NativeToolCalls` / `<tool_call>` markup); `reasoning_content`
   is wrapped into `<think>` for the Thought Process card; blank streams are dropped with an error.
 - **Thinking**: LiteRT thinking channel is wrapped as `<think>…</think>` by the engine
   (auto-closed); with thinking off, prompts carry a no-think directive + pre-closed tag.

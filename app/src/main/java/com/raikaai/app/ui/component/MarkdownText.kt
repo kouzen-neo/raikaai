@@ -1,6 +1,10 @@
 package com.raikaai.app.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,11 +45,12 @@ import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -98,6 +103,7 @@ fun MarkdownText(
     color: Color = Color.Unspecified,
     enableThinking: Boolean = true,
     onPreviewHtml: ((String) -> Unit)? = null,
+    onA2uiAction: ((surfaceId: String, actionName: String, payloadJson: String) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
@@ -132,6 +138,7 @@ fun MarkdownText(
                             scheme = scheme,
                             onCopyCode = { clipboard.setText(AnnotatedString(it)) },
                             onPreviewHtml = onPreviewHtml,
+                            onA2uiAction = onA2uiAction,
                         )
                 }
             }
@@ -148,6 +155,7 @@ private fun MarkdownBlocks(
     scheme: ColorScheme,
     onCopyCode: (String) -> Unit,
     onPreviewHtml: ((String) -> Unit)?,
+    onA2uiAction: ((surfaceId: String, actionName: String, payloadJson: String) -> Unit)? = null,
 ) {
     val bodyStyle = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -220,6 +228,17 @@ private fun MarkdownBlocks(
                 }
                 BlockType.TABLE -> TableCard(tableRaw = block.text, scheme = scheme)
                 BlockType.TOOL -> ToolCard(block = block, scheme = scheme)
+                BlockType.A2UI -> {
+                    val surface = remember(block.text) { com.raikaai.app.ui.a2ui.A2uiSurfaceEngine.parse(block.text) }
+                    if (surface != null) {
+                        com.raikaai.app.ui.a2ui.A2uiSurfaceCard(
+                            surface = surface,
+                            onAction = { surfaceId, actionName, payload ->
+                                onA2uiAction?.invoke(surfaceId, actionName, payload)
+                            },
+                        )
+                    }
+                }
                 BlockType.PARAGRAPH ->
                     if (block.text.isNotBlank()) {
                         Text(
@@ -236,6 +255,7 @@ private fun MarkdownBlocks(
 /**
  * Collapsible Thinking Process Card (for DeepSeek R1, Qwen3, and reasoning LLMs).
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ThinkingCard(
     thought: String,
@@ -272,9 +292,8 @@ private fun ThinkingCard(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!isComplete) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 1.5.dp,
+                        LoadingIndicator(
+                            modifier = Modifier.size(16.dp),
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Spacer(Modifier.width(6.dp))
@@ -288,7 +307,15 @@ private fun ThinkingCard(
                 }
             }
 
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter =
+                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                        expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                exit =
+                    fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                        shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()),
+            ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                     Spacer(Modifier.height(6.dp))
@@ -738,6 +765,7 @@ private fun CodeBlockCard(
 /** How much tool cards show: 0 quiet, 1 normal (tap to open), 2 full (open). */
 val LocalToolVerbosity = androidx.compose.runtime.staticCompositionLocalOf { 1 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ToolCard(
     block: Block,
@@ -812,7 +840,7 @@ private fun ToolCard(
                             )
                             Spacer(Modifier.width(6.dp))
                         }
-                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp, color = scheme.primary)
+                        LoadingIndicator(modifier = Modifier.size(16.dp), color = scheme.primary)
                     }
                     failed -> {
                         Text(
@@ -837,7 +865,15 @@ private fun ToolCard(
                     )
                 }
             }
-            AnimatedVisibility(visible = expanded && hasDetail) {
+            AnimatedVisibility(
+                visible = expanded && hasDetail,
+                enter =
+                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                        expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                exit =
+                    fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                        shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()),
+            ) {
                 Box(
                     modifier =
                         Modifier
@@ -1024,7 +1060,7 @@ private fun parseTable(raw: String): TableData {
     return TableData(headers, alignments, rows)
 }
 
-private enum class BlockType { PARAGRAPH, HEADER_1, HEADER_2, HEADER_3, BULLET, NUMBERED, TASK, BLOCKQUOTE, CODE_BLOCK, TABLE, RULE, TOOL }
+private enum class BlockType { PARAGRAPH, HEADER_1, HEADER_2, HEADER_3, BULLET, NUMBERED, TASK, BLOCKQUOTE, CODE_BLOCK, TABLE, RULE, TOOL, A2UI }
 
 private data class Block(
     val type: BlockType,
@@ -1100,7 +1136,15 @@ private fun parseBlocks(markdown: String): List<Block> {
                         ),
                     )
                 } else {
-                    add(Block(BlockType.CODE_BLOCK, codeContent.toString().trimEnd(), codeLang))
+                    val rawCode = codeContent.toString().trimEnd()
+                    val isA2ui =
+                        codeLang.equals("a2ui", ignoreCase = true) ||
+                            (codeLang.equals("json", ignoreCase = true) && com.raikaai.app.ui.a2ui.A2uiSurfaceEngine.looksLikeA2uiJson(rawCode))
+                    if (isA2ui && com.raikaai.app.ui.a2ui.A2uiSurfaceEngine.parse(rawCode) != null) {
+                        add(Block(BlockType.A2UI, rawCode, codeLang))
+                    } else {
+                        add(Block(BlockType.CODE_BLOCK, rawCode, codeLang))
+                    }
                 }
                 codeContent.clear()
                 codeLang = ""

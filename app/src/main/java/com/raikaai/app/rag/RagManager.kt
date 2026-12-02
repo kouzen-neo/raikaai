@@ -96,19 +96,11 @@ class RagManager private constructor(private val context: Context) {
 
     private var memoryDocs: List<RagDocument> = emptyList()
 
-    private class IndexedChunk(
-        val docId: String,
-        val docName: String,
-        val idx: Int,
-        val raw: String,
-        val tf: Map<String, Int>,
-        val isMemory: Boolean = false,
-    ) {
-        val length: Int get() = tf.values.sum()
-    }
+    @Volatile
+    var semanticScorer: HybridRagScorer.SemanticScorer? = null
 
     private var indexDirty = true
-    private var chunks: List<IndexedChunk> = emptyList()
+    private var chunks: List<HybridRagScorer.ScorableChunk> = emptyList()
 
     /**
      * Serializes every read-modify-write on memoryDocs/_documents plus index
@@ -405,31 +397,14 @@ class RagManager private constructor(private val context: Context) {
                 chunks.filter { c -> chunkInScope(c.isMemory, c.docId, includeMemory, chatId) }
             }
         if (pool.isEmpty()) return emptyList()
-        val qTokens = tokenize(query).distinct()
-        if (qTokens.isEmpty()) return emptyList()
-        val qTokenSet = qTokens.toSet()
-        // Document frequencies for this pool, computed once in O(C) instead of
-        // re-scanning the whole pool for every query token (was O(Q x C)).
-        val poolDf = HashMap<String, Int>()
-        for (c in pool) {
-            for (t in c.tf.keys) {
-                if (t in qTokenSet) poolDf[t] = (poolDf[t] ?: 0) + 1
-            }
-        }
-        val n = pool.size.toDouble()
-        val avgLen = pool.sumOf { it.length } / n.coerceAtLeast(1.0)
-        val scored = ArrayList<RagHit>()
-        for (c in pool) {
-            var score = 0.0
-            for (t in qTokens) {
-                val tf = c.tf[t]?.toDouble() ?: continue
-                val dfN = (poolDf[t] ?: 0).toDouble()
-                val idf = Math.log(1.0 + (n - dfN + 0.5) / (dfN + 0.5))
-                score += idf * (tf * (BM25_K1 + 1.0)) / (tf + BM25_K1 * (1.0 - BM25_B + BM25_B * c.length / avgLen))
-            }
-            if (score > 0.0) scored.add(RagHit(c.docName, c.idx, c.raw, score, isMemory = includeMemory))
-        }
-        return scored.sortedByDescending { it.score }.take(topK)
+        return HybridRagScorer.scorePool(
+            query = query,
+            pool = pool,
+            topK = topK,
+            includeMemory = includeMemory,
+            tokenize = ::tokenize,
+            semanticScorer = semanticScorer,
+        )
     }
 
     suspend fun search(query: String, topK: Int = TOP_K): List<RagHit> =
@@ -440,7 +415,7 @@ class RagManager private constructor(private val context: Context) {
 
     private fun ensureIndexLocked() {
         if (!indexDirty && chunks.isNotEmpty()) return
-        val list = ArrayList<IndexedChunk>()
+        val list = ArrayList<HybridRagScorer.ScorableChunk>()
         _documents.value.forEach { doc ->
             try {
                 val f = File(dir, "${doc.id}.json")
@@ -448,9 +423,7 @@ class RagManager private constructor(private val context: Context) {
                     val parts: List<String> =
                         gson.fromJson(f.readText(), object : TypeToken<List<String>>() {}.type) ?: emptyList()
                     parts.forEachIndexed { i, p ->
-                        val tf = HashMap<String, Int>()
-                        tokenize(p).forEach { t -> tf[t] = (tf[t] ?: 0) + 1 }
-                        list.add(IndexedChunk(doc.id, doc.name, i, p, tf))
+                        list.add(HybridRagScorer.buildChunk(doc.id, doc.name, i, p, isMemory = false, tokenize = ::tokenize))
                     }
                 }
             } catch (_: Throwable) {
@@ -463,9 +436,7 @@ class RagManager private constructor(private val context: Context) {
                     val parts: List<String> =
                         gson.fromJson(f.readText(), object : TypeToken<List<String>>() {}.type) ?: emptyList()
                     parts.forEachIndexed { i, p ->
-                        val tf = HashMap<String, Int>()
-                        tokenize(p).forEach { t -> tf[t] = (tf[t] ?: 0) + 1 }
-                        list.add(IndexedChunk(doc.id, "memory", i, p, tf, isMemory = true))
+                        list.add(HybridRagScorer.buildChunk(doc.id, "memory", i, p, isMemory = true, tokenize = ::tokenize))
                     }
                 }
             } catch (_: Throwable) {

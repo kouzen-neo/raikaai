@@ -9,11 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.core.content.ContextCompat
+import com.raikaai.app.data.ChatConstants
 import com.raikaai.app.ui.chat.ChatScreen
 import com.raikaai.app.ui.chat.ChatViewModel
 import com.raikaai.app.ui.theme.RaikaAITheme
@@ -56,12 +56,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Root(viewModel: ChatViewModel) {
     val settings by viewModel.settings.collectAsState()
-    val darkTheme =
-        when (settings.themeMode) {
-            "dark" -> true
-            "light" -> false
-            else -> isSystemInDarkTheme()
-        }
+    val darkTheme = ChatConstants.normalizeThemeMode(settings.themeMode) == ChatConstants.THEME_DARK
     RaikaAITheme(
         darkTheme = darkTheme,
         pureBlack = settings.pureBlack,

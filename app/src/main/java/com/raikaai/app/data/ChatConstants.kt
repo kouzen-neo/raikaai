@@ -16,9 +16,10 @@ object ChatConstants {
     const val SOURCE_REMOTE = "remote"
 
     // ── Backend Types ────────────────────────────────────────────────
-    // NOTE: values are uppercase "GPU"/"CPU" — this matches what is persisted
+    // NOTE: values are uppercase "NPU"/"GPU"/"CPU" — this matches what is persisted
     // in DataStore and compared with equals(..., ignoreCase = true) across the
-    // codebase. The old lowercase "gpu"/"cpu" values were never referenced.
+    // codebase.
+    const val BACKEND_NPU = "NPU"
     const val BACKEND_GPU = "GPU"
     const val BACKEND_CPU = "CPU"
 
@@ -26,6 +27,17 @@ object ChatConstants {
     const val THEME_SYSTEM = "system"
     const val THEME_DARK = "dark"
     const val THEME_LIGHT = "light"
+
+    /** Theme is strictly Light or Dark (legacy "system"/unknown maps to Light). */
+    fun normalizeThemeMode(mode: String?): String =
+        if (mode.equals(THEME_DARK, ignoreCase = true)) THEME_DARK else THEME_LIGHT
+
+    fun normalizeBackend(backend: String?): String =
+        when {
+            backend.equals(BACKEND_NPU, ignoreCase = true) -> BACKEND_NPU
+            backend.equals(BACKEND_CPU, ignoreCase = true) -> BACKEND_CPU
+            else -> BACKEND_GPU
+        }
 }
 
 /**

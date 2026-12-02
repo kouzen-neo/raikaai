@@ -171,34 +171,30 @@ fun SettingsScreen(
                     title = "Appearance",
                     items =
                         listOf(
-                            Material3SettingsItem(
-                                leadingContent = { Icon(Icons.Outlined.Brightness4, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp)) },
-                                title = { Text("Theme Mode") },
-                                description = {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    ) {
-                                        Text(
-                                            when (settings.themeMode) {
-                                                "dark" -> "Dark theme enabled"
-                                                else -> "Light theme enabled"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            createM3Item(
+                                icon = Icons.Outlined.Brightness4,
+                                title = "Theme Mode",
+                                description =
+                                    if (ChatConstants.normalizeThemeMode(settings.themeMode) == ChatConstants.THEME_DARK) {
+                                        "Dark theme enabled"
+                                    } else {
+                                        "Light theme enabled"
+                                    },
+                                bottomContent = {
+                                    val normalized = ChatConstants.normalizeThemeMode(settings.themeMode)
+                                    val modes =
+                                        listOf(
+                                            ChatConstants.THEME_LIGHT to "Light",
+                                            ChatConstants.THEME_DARK to "Dark",
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            listOf(
-                                                ChatConstants.THEME_LIGHT to "Light",
-                                                ChatConstants.THEME_DARK to "Dark",
-                                            ).forEach { (mode, label) ->
-                                                FilterChip(
-                                                    selected = settings.themeMode == mode,
-                                                    onClick = { viewModel.setThemeMode(mode) },
-                                                    label = { Text(label) },
-                                                    shape = RoundedCornerShape(50),
-                                                )
-                                            }
+                                    androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                        modes.forEachIndexed { i, (mode, label) ->
+                                            SegmentedButton(
+                                                selected = normalized == mode,
+                                                onClick = { viewModel.setThemeMode(mode) },
+                                                shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, modes.size),
+                                                icon = {},
+                                            ) { Text(label, style = MaterialTheme.typography.labelMedium) }
                                         }
                                     }
                                 },

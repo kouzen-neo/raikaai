@@ -684,8 +684,12 @@ fun ChatScreen(
                 // ── Slash Commands Quick Template Bar ──
                 AnimatedVisibility(
                     visible = isSlashActive && matchingSlashCommands.isNotEmpty(),
-                    enter = fadeIn() + slideInVertically { it },
-                    exit = fadeOut() + slideOutVertically { it },
+                    enter =
+                        fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                            slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it },
+                    exit =
+                        fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                            slideOutVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it },
                 ) {
                     Card(
                         shape = RoundedCornerShape(14.dp),
@@ -996,9 +1000,9 @@ fun ChatScreen(
                                     .fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
+                                @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+                                androidx.compose.material3.LoadingIndicator(
+                                    modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
@@ -1387,6 +1391,9 @@ fun ChatScreen(
                     },
                     onPreviewImage = { path ->
                         overlays.previewImagePath = path
+                    },
+                    onA2uiAction = { surfaceId, actionName, payloadJson ->
+                        viewModel.sendMessage("[A2UI Action] surface=$surfaceId action=$actionName data=$payloadJson")
                     },
                     bottomPadding = innerPadding.calculateBottomPadding(),
                     bubbles = settings.chatStyle == 2 || (settings.chatStyle == 0 && activePersona.id.startsWith("roleplay_")),

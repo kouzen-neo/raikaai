@@ -544,6 +544,7 @@ class ChatViewModel(
 
     override fun onCleared() {
         com.raikaai.app.core.work.BackgroundWorkService.update(app, null)
+        com.raikaai.app.core.engine.AiCoreAssistant.close()
         super.onCleared()
     }
 
@@ -2056,6 +2057,8 @@ class ChatViewModel(
 
     fun clearCurrentChat() {
         stopGeneration()
+        val id = conversation?.id
+        engine.invalidateConversation(id)
         messages.clear()
         nodes.clear()
         updateContextTokens()
@@ -2064,7 +2067,6 @@ class ChatViewModel(
         conv?.branchActive = null
         // Remove the on-disk file entirely instead of saving an empty shell,
         // so "Clear All Messages" never leaves a leftover entry in history.
-        val id = conv?.id
         if (id != null) {
             viewModelScope.launch(laneContext()) { chatRepo.delete(id) }
         }
@@ -2072,6 +2074,7 @@ class ChatViewModel(
     }
 
     fun deleteConversation(id: String) {
+        engine.invalidateConversation(id)
         dropBackgroundLane(id)
         if (currentConversationId == id) {
             conversation = null
@@ -2261,10 +2264,26 @@ class ChatViewModel(
         val blankFailed: Boolean,
     )
 
+    /** Builds canonical tool specs for the current chat mode and enabled features. */
+    private fun activeToolSpecs(s: Settings): List<com.raikaai.app.core.tools.RaikaToolSchemas.ToolSpec> {
+        val compact = s.modelSource != ChatConstants.SOURCE_REMOTE
+        val mcpTools = if (s.mcpEnabled) mcpManager.allEnabledTools() else emptyList()
+        val imageEnabled = s.modelSource == ChatConstants.SOURCE_REMOTE && s.remoteBaseUrl.isNotBlank() &&
+            (s.remoteImageModelId.isNotBlank() || s.remoteModelId.isNotBlank())
+        return com.raikaai.app.core.tools.RaikaToolSchemas.activeSpecs(
+            roleplay = leanRoleplay(),
+            compact = compact,
+            containerReady = containerReady(s),
+            webSearchEnabled = s.enableWebSearch,
+            imageEnabled = imageEnabled,
+            mcpTools = mcpTools,
+        )
+    }
+
     /**
      * Single local streaming pass: fit context, resolve the RAG-augmented
-     * system prompt, build the templated prompt, and collect the token stream
-     * into the trailing assistant message.
+     * system prompt, reuse stateful KV-cache Conversation when valid, and
+     * collect the token stream into the trailing assistant message.
      * Returns (effectiveSystem, history, ragSources).
      */
     private suspend fun runGenerationPipeline(
@@ -2281,35 +2300,67 @@ class ChatViewModel(
             windowed
                 .dropLast(1)
                 .map { PromptBuilder.ChatMessage(it.role, it.content) }
-        val prompt =
-            PromptBuilder.build(
-                messages = history,
-                systemPrompt = effectiveSystem,
-                templateFormat = ctx.s.promptTemplateFormat,
+        val specs = activeToolSpecs(ctx.s)
+        val openApiTools = com.raikaai.app.core.tools.RaikaToolSchemas.toLiteRtOpenApiTools(specs)
+        val toolsSig = com.raikaai.app.core.tools.RaikaToolSchemas.signatureFor(specs)
+        val sessionId = ctx.targetChatId ?: "default"
+        val turnMessages =
+            history.map {
+                com.raikaai.app.core.engine.LiteRtSessionCache.TurnMessage(it.role, it.content)
+            }
+        val prefix = if (turnMessages.size > 1) turnMessages.dropLast(1) else emptyList()
+        val latestUserTurn = turnMessages.lastOrNull()?.content.orEmpty()
+        val engineParams =
+            LiteRtEngineManager.engineParamsFromSettings(
+                s = ctx.s,
                 modelPath = ctx.modelPath,
+                systemPrompt = effectiveSystem,
                 enableThinking = useThinking,
-                contextWindow = ctx.s.contextWindowTokens,
+                temperature = effectiveTemperature(ctx.s),
+                topK = effectiveTopK(ctx.s),
+                maxTokens = ctx.s.maxTokens,
             )
-        collectStreamIntoMessage(
-            deltas =
-                engine.streamResponse(
-                    prompt = prompt,
-                    params =
-                        LiteRtEngineManager.engineParamsFromSettings(
-                            s = ctx.s,
-                            modelPath = ctx.modelPath,
-                            systemPrompt = effectiveSystem,
-                            enableThinking = useThinking,
-                            temperature = effectiveTemperature(ctx.s),
-                            topK = effectiveTopK(ctx.s),
-                            maxTokens = ctx.s.maxTokens,
-                        ),
+        // Explicit template override (e.g. non-auto raw/chatml/llama3) keeps the
+        // raw PromptBuilder path; auto mode uses stateful Conversation KV-cache.
+        val useStatefulSession = ctx.s.promptTemplateFormat.equals("auto", ignoreCase = true)
+        val deltas =
+            if (useStatefulSession) {
+                engine.streamConversationTurn(
+                    sessionId = sessionId,
+                    systemPrompt = effectiveSystem,
+                    historyPrefix = prefix,
+                    userTurn = latestUserTurn,
+                    params = engineParams,
+                    openApiTools = openApiTools,
+                    toolsSignature = toolsSig,
                     imagePath = ctx.imagePath,
                     imageBytes = ctx.imageBytes,
                     audioPath = ctx.audioPath,
                     audioBytes = ctx.audioBytes,
                     onMetrics = ctx.onMetrics,
-                ),
+                )
+            } else {
+                val prompt =
+                    PromptBuilder.build(
+                        messages = history,
+                        systemPrompt = effectiveSystem,
+                        templateFormat = ctx.s.promptTemplateFormat,
+                        modelPath = ctx.modelPath,
+                        enableThinking = useThinking,
+                        contextWindow = ctx.s.contextWindowTokens,
+                    )
+                engine.streamResponse(
+                    prompt = prompt,
+                    params = engineParams,
+                    imagePath = ctx.imagePath,
+                    imageBytes = ctx.imageBytes,
+                    audioPath = ctx.audioPath,
+                    audioBytes = ctx.audioBytes,
+                    onMetrics = ctx.onMetrics,
+                )
+            }
+        collectStreamIntoMessage(
+            deltas = deltas,
             targetChatId = ctx.targetChatId,
         )
         return Triple(effectiveSystem, history, sources)
@@ -2355,9 +2406,10 @@ class ChatViewModel(
         currentSources: List<String>?,
         onMetricsUpdate: (LiteRtEngineManager.InferenceMetrics) -> Unit,
     ): List<String>? {
+        // Unified multi-round local loop for web_search, container, self, and MCP tools.
         val lastContent = messages.lastOrNull { it.role == ChatConstants.ROLE_ASSISTANT }?.content.orEmpty()
-        val toolCall = if (leanRoleplay()) null else com.raikaai.app.skills.ToolCallParser.parse(lastContent)
-        if (toolCall == null) {
+        val firstWebCall = if (leanRoleplay()) null else com.raikaai.app.skills.ToolCallParser.parse(lastContent)
+        if (firstWebCall == null) {
             val genericCall = parseCallUnlessLean(lastContent)
             if (genericCall != null) {
                 if (genericCall.name.equals("generate_image", ignoreCase = true)) {
@@ -2365,8 +2417,10 @@ class ChatViewModel(
                         ?.let { executeImageToolCall(messages.lastIndex, it) }
                     return currentSources
                 }
-                if (isContainerToolCall(genericCall.name) || isSelfToolCall(genericCall.name)) {
-                    if (!isSelfToolCall(genericCall.name) && !containerReady(s)) {
+                if (isContainerToolCall(genericCall.name) || isSelfToolCall(genericCall.name) ||
+                    (s.mcpEnabled && mcpManager.findTool(genericCall.name) != null)
+                ) {
+                    if (!isSelfToolCall(genericCall.name) && !(s.mcpEnabled && mcpManager.findTool(genericCall.name) != null) && !containerReady(s)) {
                         errorMessage.value = "Terminal not ready. Install it from Terminal in the sidebar (or /env install), then retry."
                         KLog.w("ChatVM", "Container call skipped: environment not ready")
                     } else {
@@ -2397,6 +2451,7 @@ class ChatViewModel(
             }
             return currentSources
         }
+        val toolCall = firstWebCall
         if (!toolCall.name.startsWith("web_search", ignoreCase = true) || toolCall.query.isBlank()) return currentSources
 
         val rawQuery = toolCall.query.trim()
@@ -3125,22 +3180,45 @@ class ChatViewModel(
             if (currentConversationId != targetChatId) return currentSources
 
             val roundStart = messages.getOrNull(idx)?.content?.length ?: 0
-            collectStreamIntoMessage(
-                deltas =
+            val engineParams =
+                LiteRtEngineManager.engineParamsFromSettings(
+                    s = s,
+                    modelPath = modelPath,
+                    systemPrompt = effectiveSystem,
+                    enableThinking = s.enableThinking,
+                    temperature = effectiveTemperature(s),
+                    topK = effectiveTopK(s),
+                    maxTokens = s.maxTokens,
+                )
+            val followDeltas =
+                if (s.promptTemplateFormat.equals("auto", ignoreCase = true)) {
+                    val specs = activeToolSpecs(s)
+                    val openApiTools = com.raikaai.app.core.tools.RaikaToolSchemas.toLiteRtOpenApiTools(specs)
+                    val toolsSig = com.raikaai.app.core.tools.RaikaToolSchemas.signatureFor(specs)
+                    val prefixMsgs =
+                        followUpHistory.dropLast(1).map {
+                            com.raikaai.app.core.engine.LiteRtSessionCache.TurnMessage(it.role, it.content)
+                        }
+                    val turnText = followUpHistory.lastOrNull()?.content.orEmpty()
+                    engine.streamConversationTurn(
+                        sessionId = targetChatId ?: "default",
+                        systemPrompt = effectiveSystem,
+                        historyPrefix = prefixMsgs,
+                        userTurn = turnText,
+                        params = engineParams,
+                        openApiTools = openApiTools,
+                        toolsSignature = toolsSig,
+                        onMetrics = { onMetricsUpdate(it) },
+                    )
+                } else {
                     engine.streamResponse(
                         prompt = followUpPrompt,
-                        params =
-                            LiteRtEngineManager.engineParamsFromSettings(
-                                s = s,
-                                modelPath = modelPath,
-                                systemPrompt = effectiveSystem,
-                                enableThinking = s.enableThinking,
-                                temperature = effectiveTemperature(s),
-                                topK = effectiveTopK(s),
-                                maxTokens = s.maxTokens,
-                            ),
+                        params = engineParams,
                         onMetrics = { onMetricsUpdate(it) },
-                    ),
+                    )
+                }
+            collectStreamIntoMessage(
+                deltas = followDeltas,
                 targetChatId = targetChatId,
             )
             if (currentConversationId != targetChatId) return currentSources
@@ -3938,9 +4016,15 @@ class ChatViewModel(
             }
             return sb.toString()
         } else {
-            val modelPath =
-                ChatServerService.resolveModelPath(app, s)
-                    ?: throw IllegalStateException("No on-device model selected or found.")
+            val modelPath = ChatServerService.resolveModelPath(app, s)
+            if (modelPath == null) {
+                val aiCoreReply = com.raikaai.app.core.engine.AiCoreAssistant.generateIfAvailable("$system\n\n$prompt")
+                if (aiCoreReply != null) {
+                    onDelta?.invoke(aiCoreReply)
+                    return aiCoreReply
+                }
+                throw IllegalStateException("No on-device model selected or found.")
+            }
             val params =
                 LiteRtEngineManager.engineParamsFromSettings(
                     s = s,
@@ -4603,6 +4687,12 @@ class ChatViewModel(
                     val capped = capMessagesToWindow(history, tokenCounts, remoteWindow, s.maxTokens + 256)
                     promptTokensEstimate = tokenCounts.sum()
 
+                    val remoteTools =
+                        if (!leanRoleplay()) {
+                            val specs = activeToolSpecs(s)
+                            if (specs.isNotEmpty()) com.raikaai.app.core.tools.RaikaToolSchemas.toOpenAiToolsJson(specs) else null
+                        } else null
+
                     collectStreamIntoMessage(
                         deltas =
                             RemoteAiClient.streamChat(
@@ -4613,6 +4703,7 @@ class ChatViewModel(
                                 temperature = effectiveTemperature(s),
                                 topP = s.topP,
                                 maxTokens = s.maxTokens,
+                                toolsJson = remoteTools,
                                 onUsageTokens = { usageCompletionTokens = it },
                                 onFinishReason = { remoteFinishReason = it },
                             ),
@@ -4873,7 +4964,7 @@ class ChatViewModel(
             }
 
             // All queued calls in current message executed: stream LLM follow-up
-            val prunedMessages = pruneOlderToolResults(agentMessages, keepLastN = 4)
+            val prunedMessages = com.raikaai.app.core.agent.AgentLoopPolicy.pruneOlderToolResults(agentMessages, keepLastN = 4)
             val counts = prunedMessages.map { estimateTokens(it.text) }
             val cappedFollow = capMessagesToWindow(prunedMessages, counts, remoteWindow, s.maxTokens + 256)
             onPromptCounted(counts.sum())
@@ -4883,6 +4974,12 @@ class ChatViewModel(
             messages[idx] = messages[idx].copy(content = "$beforeStream\n\n")
             roundStart = messages[idx].content.length
             freshRound = true
+
+            val followTools =
+                if (!leanRoleplay()) {
+                    val specs = activeToolSpecs(s)
+                    if (specs.isNotEmpty()) com.raikaai.app.core.tools.RaikaToolSchemas.toOpenAiToolsJson(specs) else null
+                } else null
 
             var followFinishReason: String? = null
             try {
@@ -4896,6 +4993,7 @@ class ChatViewModel(
                             temperature = effectiveTemperature(s),
                             topP = s.topP,
                             maxTokens = s.maxTokens,
+                            toolsJson = followTools,
                             onUsageTokens = onUsageTokens,
                             onFinishReason = { followFinishReason = it },
                         ),
@@ -4923,28 +5021,6 @@ class ChatViewModel(
     }
 
     /**
-     * Prunes older tool outputs in multi-round agent turns to prevent context bloat
-     * while retaining full fidelity for recent rounds.
-     */
-    private fun pruneOlderToolResults(
-        messages: List<RemoteChatMessage>,
-        keepLastN: Int = 4,
-    ): List<RemoteChatMessage> {
-        if (messages.size <= keepLastN) return messages
-        val cutoff = messages.size - keepLastN
-        return messages.mapIndexed { i, m ->
-            if (i < cutoff && m.role == "user" && m.text.startsWith("[CONTAINER TOOL RESULT]") && m.text.length > 1000) {
-                val lines = m.text.lines()
-                val head = lines.take(12).joinToString("\n")
-                val tail = lines.takeLast(4).joinToString("\n")
-                m.copy(text = "$head\n\n[... output trimmed to preserve context ...]\n\n$tail")
-            } else {
-                m
-            }
-        }
-    }
-
-    /**
      * Edits a user message by forking a new branch at that point. The old
      * branch (original prompt and everything after it) is preserved in the
      * tree and remains reachable via the branch navigation arrows.
@@ -4952,6 +5028,7 @@ class ChatViewModel(
     fun editUserMessageAndRegenerate(index: Int, newText: String) {
         if (index < 0 || index >= messages.size || isGenerating.value) return
         stopGeneration()
+        engine.invalidateConversation(currentConversationId)
         val oldMsg = messages[index]
         if (oldMsg.role != ChatConstants.ROLE_USER) return
         val s = effectiveSettings()
@@ -5071,6 +5148,7 @@ class ChatViewModel(
         allowWhileGenerating: Boolean,
     ) {
         if ((!allowWhileGenerating && isGenerating.value) || messages.isEmpty()) return
+        engine.invalidateConversation(currentConversationId)
         val lastAssistant = messages.lastOrNull { it.role == ChatConstants.ROLE_ASSISTANT }
         val existingVariants = lastAssistant?.variants?.toMutableList() ?: mutableListOf()
         if (lastAssistant != null && lastAssistant.content.isNotBlank() && !existingVariants.contains(lastAssistant.content)) {

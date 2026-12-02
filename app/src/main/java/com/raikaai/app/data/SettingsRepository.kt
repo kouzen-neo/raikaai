@@ -37,8 +37,8 @@ const val DEFAULT_SYSTEM_PROMPT =
         "Answer concisely and accurately."
 
 data class Settings(
-    // Appearance
-    val themeMode: String = ChatConstants.THEME_SYSTEM, // "system" | "dark" | "light"
+    // Appearance (strictly Light or Dark)
+    val themeMode: String = ChatConstants.THEME_LIGHT, // "light" | "dark"
     val themeColor: Long = 0xFF00897BL,
     val pureBlack: Boolean = false,
     // LiteRT engine parameters
@@ -50,7 +50,7 @@ data class Settings(
     val maxTokens: Int = SamplingDefaults.LOCAL_MAX_TOKENS,
     val contextWindowTokens: Int = 2048, // 1024 | 2048 | 4096
     val promptTemplateFormat: String = "auto", // "auto" | "gemma" | "chatml" | "llama3" | "raw"
-    val backend: String = ChatConstants.BACKEND_GPU, // "GPU" | "CPU"
+    val backend: String = ChatConstants.BACKEND_GPU, // "NPU" | "GPU" | "CPU"
     val verboseLogs: Boolean = false,
     val perModelParamsJson: String = "{}",
     // Model source & Remote backend (Ollama / OpenAI API)
@@ -502,7 +502,7 @@ class SettingsRepository(
         combine(context.dataStore.data, tokenBump) { prefs, _ ->
             withContext(Dispatchers.IO) {
                 Settings(
-                    themeMode = prefs[Keys.THEME_MODE] ?: ChatConstants.THEME_SYSTEM,
+                    themeMode = ChatConstants.normalizeThemeMode(prefs[Keys.THEME_MODE]),
                     themeColor = prefs[Keys.THEME_COLOR] ?: 0xFF00897BL,
                     pureBlack = prefs[Keys.PURE_BLACK] ?: false,
                     activeModelId = prefs[Keys.ACTIVE_MODEL_ID] ?: "",
@@ -513,7 +513,7 @@ class SettingsRepository(
                     maxTokens = prefs[Keys.MAX_TOKENS] ?: SamplingDefaults.LOCAL_MAX_TOKENS,
                     contextWindowTokens = prefs[Keys.CONTEXT_WINDOW_TOKENS] ?: 2048,
                     promptTemplateFormat = prefs[Keys.PROMPT_TEMPLATE_FORMAT] ?: "auto",
-                    backend = prefs[Keys.BACKEND] ?: ChatConstants.BACKEND_GPU,
+                    backend = ChatConstants.normalizeBackend(prefs[Keys.BACKEND]),
                     verboseLogs = prefs[Keys.VERBOSE_LOGS] ?: false,
                     perModelParamsJson = prefs[Keys.PER_MODEL_PARAMS] ?: "{}",
                     modelSource = prefs[Keys.MODEL_SOURCE] ?: ChatConstants.SOURCE_LOCAL,
@@ -578,7 +578,7 @@ class SettingsRepository(
 
     suspend fun setCustomPersonasJson(value: String) = edit { it[Keys.CUSTOM_PERSONAS] = value }
 
-    suspend fun setThemeMode(value: String) = edit { it[Keys.THEME_MODE] = value }
+    suspend fun setThemeMode(value: String) = edit { it[Keys.THEME_MODE] = ChatConstants.normalizeThemeMode(value) }
 
     suspend fun setThemeColor(value: Long) = edit { it[Keys.THEME_COLOR] = value }
 
@@ -603,7 +603,7 @@ class SettingsRepository(
 
     suspend fun setPromptTemplateFormat(value: String) = edit { it[Keys.PROMPT_TEMPLATE_FORMAT] = value }
 
-    suspend fun setBackend(value: String) = edit { it[Keys.BACKEND] = value }
+    suspend fun setBackend(value: String) = edit { it[Keys.BACKEND] = ChatConstants.normalizeBackend(value) }
 
     suspend fun setVerboseLogs(value: Boolean) = edit { it[Keys.VERBOSE_LOGS] = value }
 

@@ -125,8 +125,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -897,74 +900,99 @@ fun ChatDialogsHost(
                         Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.chat_close_preview), modifier = Modifier.size(20.dp))
                     }
                 }
-                AndroidView(
-                    factory = { ctx ->
-                        val web = WebView(ctx)
-                        web.settings.javaScriptEnabled = true
-                        web.settings.domStorageEnabled = true
-                        // Sandboxed preview: the HTML comes from model output
-                        // (untrusted). Block ALL network/file access except the
-                        // in-memory project files served below.
-                        web.settings.allowFileAccess = false
-                        web.settings.allowContentAccess = false
-                        web.webViewClient =
-                            object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView,
-                                    request: WebResourceRequest,
-                                ): Boolean = true // never leave the preview
+                var webRef by remember { mutableStateOf<WebView?>(null) }
+                Box(modifier = Modifier.fillMaxSize().weight(1f)) {
+                    AndroidView(
+                        factory = { ctx ->
+                            val web = WebView(ctx)
+                            web.settings.javaScriptEnabled = true
+                            web.settings.domStorageEnabled = true
+                            // Sandboxed preview: the HTML comes from model output
+                            // (untrusted). Block ALL network/file access except the
+                            // in-memory project files served below.
+                            web.settings.allowFileAccess = false
+                            web.settings.allowContentAccess = false
+                            web.webViewClient =
+                                object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView,
+                                        request: WebResourceRequest,
+                                    ): Boolean = true // never leave the preview
 
-                                override fun shouldInterceptRequest(
-                                    view: WebView,
-                                    request: WebResourceRequest,
-                                ): WebResourceResponse? {
-                                    // In-document schemes carry no network
-                                    // access. Newer WebViews route the
-                                    // data: document of loadDataWithBaseURL
-                                    // itself through here; blocking it (no
-                                    // host) made every preview fail with
-                                    // ERR_HTTP_RESPONSE_CODE_FAILURE.
-                                    when (request.url.scheme?.lowercase()) {
-                                        "data", "about", "blob" -> return null
-                                    }
-                                    val host = request.url.host
-                                    if (host != "appassets.raikaai.local") {
-                                        // Foreign host (exfil via <img>/fetch):
-                                        // answer with an empty body instead of
-                                        // letting the WebView fetch it.
+                                    override fun shouldInterceptRequest(
+                                        view: WebView,
+                                        request: WebResourceRequest,
+                                    ): WebResourceResponse? {
+                                        // In-document schemes carry no network
+                                        // access. Newer WebViews route the
+                                        // data: document of loadDataWithBaseURL
+                                        // itself through here; blocking it (no
+                                        // host) made every preview fail with
+                                        // ERR_HTTP_RESPONSE_CODE_FAILURE.
+                                        when (request.url.scheme?.lowercase()) {
+                                            "data", "about", "blob" -> return null
+                                        }
+                                        val host = request.url.host
+                                        if (host != "appassets.raikaai.local") {
+                                            // Foreign host (exfil via <img>/fetch):
+                                            // answer with an empty body instead of
+                                            // letting the WebView fetch it.
+                                            return WebResourceResponse(
+                                                "text/plain",
+                                                "utf-8",
+                                                403,
+                                                "Blocked",
+                                                emptyMap(),
+                                                ByteArray(0).inputStream(),
+                                            )
+                                        }
+                                        val path = Uri.decode(request.url.path.orEmpty()).trimStart('/')
+                                        val content = fileMap[path]
+                                            ?: fileMap.entries.firstOrNull { it.key.equals(path, ignoreCase = true) }?.value
+                                            ?: return null
                                         return WebResourceResponse(
-                                            "text/plain",
+                                            com.raikaai.app.util.FileSaver.mimeFor(path),
                                             "utf-8",
-                                            403,
-                                            "Blocked",
-                                            emptyMap(),
-                                            ByteArray(0).inputStream(),
+                                            content.byteInputStream(),
                                         )
                                     }
-                                    val path = Uri.decode(request.url.path.orEmpty()).trimStart('/')
-                                    val content = fileMap[path]
-                                        ?: fileMap.entries.firstOrNull { it.key.equals(path, ignoreCase = true) }?.value
-                                        ?: return null
-                                    return WebResourceResponse(
-                                        com.raikaai.app.util.FileSaver.mimeFor(path),
-                                        "utf-8",
-                                        content.byteInputStream(),
-                                    )
                                 }
-                            }
-                        web.loadDataWithBaseURL(
-                            "https://appassets.raikaai.local/",
-                            entryHtml,
-                            "text/html",
-                            "utf-8",
-                            null,
-                        )
-                        web
-                    },
-                    // B37: WebViews hold native resources; destroy on dismiss.
-                    onRelease = { it.destroy() },
-                    modifier = Modifier.fillMaxSize().weight(1f),
-                )
+                            web.loadDataWithBaseURL(
+                                "https://appassets.raikaai.local/",
+                                entryHtml,
+                                "text/html",
+                                "utf-8",
+                                null,
+                            )
+                            webRef = web
+                            web
+                        },
+                        // B37: WebViews hold native resources; destroy on dismiss.
+                        onRelease = {
+                            if (webRef === it) webRef = null
+                            it.destroy()
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+                    HorizontalFloatingToolbar(
+                        expanded = true,
+                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                    ) {
+                        IconButton(onClick = { webRef?.reload() }) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Reload preview")
+                        }
+                        IconButton(onClick = {
+                            com.raikaai.app.util.FileSaver.saveText(context, entryFile, entryHtml)
+                        }) {
+                            Icon(Icons.Outlined.FileDownload, contentDescription = "Save HTML")
+                        }
+                        IconButton(onClick = { overlays.previewData = null }) {
+                            Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.chat_close_preview))
+                        }
+                    }
+                }
             }
         }
     }

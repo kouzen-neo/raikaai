@@ -96,6 +96,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Jetpack AppFunctions service: exposes safe local RaikaAI capabilities to Android's intelligence system -->
+        <service
+            android:name="com.raikaai.app.core.appfunctions.RaikaAppFunctionService"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE"
+            android:exported="true">
+            <property
+                android:name="android.app.appfunctions.schema"
+                android:value="app_functions_schema.xsd" />
+            <property
+                android:name="android.app.appfunctions.v2"
+                android:value="raika_app_functions.xml" />
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

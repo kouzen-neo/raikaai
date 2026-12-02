@@ -54,10 +54,13 @@ import androidx.compose.material3.TextFieldDefaults
 import com.raikaai.app.ui.theme.success
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -340,15 +343,43 @@ fun RaikaAIApp(
                 },
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    val isWideLayout = LocalConfiguration.current.screenWidthDp >= 840
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background,
                     ) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = NavRoute.CHAT,
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            if (isWideLayout) {
+                                NavigationRail(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxHeight().statusBarsPadding(),
+                                ) {
+                                    listOf(
+                                        Triple(NavRoute.CHAT, "Chat", Icons.Outlined.ChatBubbleOutline),
+                                        Triple(NavRoute.ROLEPLAY, "Chars", Icons.Outlined.TheaterComedy),
+                                        Triple(NavRoute.MODELS, "Models", Icons.Outlined.Memory),
+                                        Triple(NavRoute.SKILLS, "Agent", Icons.Outlined.Psychology),
+                                        Triple(NavRoute.ENVIRONMENT, "Linux", Icons.Outlined.Terminal),
+                                        Triple(NavRoute.SETTINGS, "Settings", Icons.Outlined.Settings),
+                                    ).forEach { (route, label, icon) ->
+                                        val selected =
+                                            currentRoute == route ||
+                                                (route == NavRoute.ROLEPLAY && currentRoute == NavRoute.CHARACTERS) ||
+                                                (route == NavRoute.SKILLS && currentRoute == NavRoute.MCP)
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { navigateTo(route) },
+                                            icon = { Icon(icon, contentDescription = label) },
+                                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                        )
+                                    }
+                                }
+                            }
+                            NavHost(
+                                navController = navController,
+                                startDestination = NavRoute.CHAT,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            ) {
                             composable(NavRoute.CHAT) {
                                 ChatScreen(
                                     viewModel = viewModel,
@@ -476,9 +507,10 @@ fun RaikaAIApp(
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                     )
                 }
-            }
-        }
-    }
+                        }
+                    }
+                    }
+                }
             }
         }
     }

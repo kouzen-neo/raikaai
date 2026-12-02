@@ -2,14 +2,19 @@ package com.raikaai.app.core.engine
 
 import android.content.Context
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.OpenApiTool
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
+import com.google.ai.edge.litertlm.tool
+import com.google.gson.Gson
+import com.raikaai.app.data.ChatConstants
 import com.raikaai.app.util.KLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -214,7 +219,27 @@ class LiteRtEngineManager private constructor(
 
     /** Conversation of the in-flight generation, so [cancelGeneration] can abort it natively. */
     @Volatile
-    private var activeConversation: com.google.ai.edge.litertlm.Conversation? = null
+    private var activeConversation: Conversation? = null
+
+    private data class CachedSession(
+        val sessionId: String,
+        val fingerprint: LiteRtSessionCache.SessionFingerprint,
+        val conversation: Conversation,
+        val historyDigests: MutableList<String>,
+        var estimatedTokens: Int,
+    )
+
+    private var cachedSession: CachedSession? = null
+    private val toolGson = Gson()
+
+    /** Invalidates cached KV-cache conversation state (on chat delete, branch, edit, or compact). */
+    fun invalidateConversation(sessionId: String? = null) {
+        val cached = cachedSession ?: return
+        if (sessionId == null || cached.sessionId == sessionId) {
+            runCatching { cached.conversation.close() }
+            cachedSession = null
+        }
+    }
 
     private val _isModelLoaded = MutableStateFlow(false)
     val isModelLoaded: StateFlow<Boolean> = _isModelLoaded
@@ -266,8 +291,282 @@ class LiteRtEngineManager private constructor(
     }
 
     /**
+     * Stateful multi-turn streaming generation that reuses the native LiteRT-LM
+     * [Conversation] KV-cache across turns when the conversation prefix and
+     * model/sampling config have not diverged.
+     *
+     * Supports optional [openApiTools] (`automaticToolCalling = false`) so
+     * native tool calls emitted by LiteRT-LM are formatted as `<tool_call>`
+     * blocks and routed through RaikaAI's permission gate.
+     */
+    fun streamConversationTurn(
+        sessionId: String,
+        systemPrompt: String,
+        historyPrefix: List<LiteRtSessionCache.TurnMessage>,
+        userTurn: String,
+        params: EngineParams,
+        openApiTools: List<OpenApiTool> = emptyList(),
+        toolsSignature: String = "",
+        imagePath: String? = null,
+        imageBytes: ByteArray? = null,
+        audioPath: String? = null,
+        audioBytes: ByteArray? = null,
+        onMetrics: ((InferenceMetrics) -> Unit)? = null,
+    ): Flow<String> =
+        flow {
+            val previousPriority =
+                try {
+                    val prev = android.os.Process.getThreadPriority(android.os.Process.myTid())
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                    prev
+                } catch (e: Throwable) {
+                    KLog.e("LiteRT", "Failed to set thread priority: ${e.message}")
+                    null
+                }
+
+            val startTime = System.currentTimeMillis()
+            var firstTokenTime = 0L
+            val inputTokens = estimateTokenCount(userTurn)
+            _isGenerating.value = true
+            try {
+                val hasAudio = !audioPath.isNullOrBlank() || (audioBytes != null && audioBytes.isNotEmpty())
+                val hasImage = !imagePath.isNullOrBlank() || (imageBytes != null && imageBytes.isNotEmpty())
+                var backendName = params.backend
+                val modelName = File(params.modelPath).name
+                var outputText = ""
+                var tokenCount = 0
+                var inThinkingBlock = false
+                var thoughtSeen = ""
+
+                val processChunk: suspend (Message) -> Unit = { chunk ->
+                    val textDelta =
+                        chunk.contents.contents
+                            .filterIsInstance<Content.Text>()
+                            .joinToString("") { it.text }
+                    val rawThought = chunk.channels.values.joinToString("")
+                    var thoughtDelta = ""
+                    if (rawThought.isNotEmpty()) {
+                        thoughtDelta =
+                            if (rawThought.startsWith(thoughtSeen)) rawThought.substring(thoughtSeen.length) else rawThought
+                        thoughtSeen =
+                            if (rawThought.startsWith(thoughtSeen)) rawThought else thoughtSeen + rawThought
+                    }
+                    var out = ""
+                    if (thoughtDelta.isNotEmpty()) {
+                        if (!inThinkingBlock) {
+                            out += "<think>"
+                            inThinkingBlock = true
+                        }
+                        out += thoughtDelta
+                    }
+                    if (textDelta.isNotEmpty()) {
+                        if (inThinkingBlock) {
+                            out += "</think>\n\n"
+                            inThinkingBlock = false
+                        }
+                        out += textDelta
+                    }
+                    val nativeCalls = runCatching { chunk.toolCalls }.getOrNull().orEmpty()
+                    if (nativeCalls.isNotEmpty()) {
+                        if (inThinkingBlock) {
+                            out += "</think>\n\n"
+                            inThinkingBlock = false
+                        }
+                        for (tc in nativeCalls) {
+                            val argsJson = runCatching { toolGson.toJson(tc.arguments) }.getOrDefault("{}")
+                            out += "\n<tool_call>{\"name\":${org.json.JSONObject.quote(tc.name)},\"arguments\":$argsJson}</tool_call>"
+                        }
+                    }
+                    if (out.isNotEmpty()) {
+                        if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis()
+                        tokenCount++
+                        outputText += out
+                        emit(out)
+                    }
+                }
+
+                mutex.withLock {
+                    val activeEngine = withContext(Dispatchers.IO) { getOrCreateEngineLocked(params) }
+                    backendName = activeBackend ?: params.backend
+                    val fingerprint =
+                        LiteRtSessionCache.buildFingerprint(
+                            modelPath = params.modelPath,
+                            backend = backendName,
+                            systemPrompt = systemPrompt,
+                            temperature = params.temperature,
+                            topK = params.topK,
+                            topP = params.topP,
+                            toolsSignature = toolsSignature,
+                        )
+                    val cur = cachedSession
+                    val decision =
+                        LiteRtSessionCache.evaluateCacheReuse(
+                            cachedSessionId = cur?.sessionId,
+                            cachedFingerprint = cur?.fingerprint,
+                            cachedHistoryDigests = cur?.historyDigests.orEmpty(),
+                            requestedSessionId = sessionId,
+                            requestedFingerprint = fingerprint,
+                            historyPrefix = historyPrefix,
+                            estimatedUsedTokens = cur?.estimatedTokens ?: 0,
+                            tokenBudget = activeTokenBudget,
+                        )
+
+                    val conv: Conversation
+                    when (decision) {
+                        is LiteRtSessionCache.CacheDecision.ReuseWarmCache -> {
+                            conv = cur!!.conversation
+                            logEngine("[LiteRT Cache] Reusing warm KV-cache for session=$sessionId (${historyPrefix.size} prefix turns)")
+                        }
+                        is LiteRtSessionCache.CacheDecision.Rebuild -> {
+                            runCatching { cur?.conversation?.close() }
+                            cachedSession = null
+                            logEngine("[LiteRT Cache] Creating Conversation (${decision.reason}) on $backendName ($modelName)")
+                            val sampler =
+                                SamplerConfig(
+                                    topK = params.topK,
+                                    topP = params.topP.toDouble(),
+                                    temperature = params.temperature.toDouble(),
+                                )
+                            val initialMsgs =
+                                historyPrefix.map { m ->
+                                    if (m.role.equals(ChatConstants.ROLE_ASSISTANT, ignoreCase = true) || m.role.equals("model", ignoreCase = true)) {
+                                        Message.model(m.content)
+                                    } else {
+                                        Message.user(m.content)
+                                    }
+                                }
+                            val sysContents = systemPrompt.trim().takeIf { it.isNotEmpty() }?.let { Contents.of(it) }
+                            val toolProviders = if (openApiTools.isNotEmpty()) openApiTools.map { tool(it) } else emptyList()
+                            conv =
+                                if (toolProviders.isNotEmpty()) {
+                                    runCatching {
+                                        activeEngine.createConversation(
+                                            ConversationConfig(
+                                                systemInstruction = sysContents,
+                                                initialMessages = initialMsgs,
+                                                tools = toolProviders,
+                                                samplerConfig = sampler,
+                                                automaticToolCalling = false,
+                                            ),
+                                        )
+                                    }.getOrElse { err ->
+                                        logEngine("[WARN] OpenApiTool registration failed (${err.message}); falling back to prompt tool mode.")
+                                        activeEngine.createConversation(
+                                            ConversationConfig(
+                                                systemInstruction = sysContents,
+                                                initialMessages = initialMsgs,
+                                                samplerConfig = sampler,
+                                            ),
+                                        )
+                                    }
+                                } else {
+                                    activeEngine.createConversation(
+                                        ConversationConfig(
+                                            systemInstruction = sysContents,
+                                            initialMessages = initialMsgs,
+                                            samplerConfig = sampler,
+                                        ),
+                                    )
+                                }
+                            val digests =
+                                if (historyPrefix.isEmpty()) mutableListOf()
+                                else mutableListOf(LiteRtSessionCache.historyDigest(historyPrefix))
+                            val prefixTokens = estimateTokenCount(systemPrompt) + historyPrefix.sumOf { estimateTokenCount(it.content) }
+                            cachedSession = CachedSession(sessionId, fingerprint, conv, digests, prefixTokens)
+                        }
+                    }
+
+                    activeConversation = conv
+                    val thinkingConfig = ThinkingConfig(enableThinking = params.enableThinking)
+                    val validImageFile = imagePath?.takeIf { it.isNotBlank() }?.let { File(it).takeIf(File::exists) }
+                    val validAudioFile = audioPath?.takeIf { it.isNotBlank() }?.let { File(it).takeIf(File::exists) }
+
+                    var completedNormally = false
+                    try {
+                        val contentList = mutableListOf<Content>()
+                        val imgData = imageBytes ?: validImageFile?.let { runCatching { it.readBytes() }.getOrNull() }
+                        if (imgData != null && imgData.isNotEmpty() && activeVisionSupported) {
+                            contentList.add(Content.ImageBytes(imgData))
+                        } else if (validImageFile != null && activeVisionSupported) {
+                            contentList.add(Content.ImageFile(validImageFile.absolutePath))
+                        }
+                        val audioData = audioBytes ?: validAudioFile?.let { runCatching { it.readBytes() }.getOrNull() }
+                        if (audioData != null && audioData.isNotEmpty() && activeAudioSupported) {
+                            contentList.add(Content.AudioBytes(audioData))
+                        } else if (validAudioFile != null && activeAudioSupported) {
+                            contentList.add(Content.AudioFile(validAudioFile.absolutePath))
+                        }
+                        if (userTurn.isNotBlank() || contentList.isEmpty()) {
+                            contentList.add(Content.Text(userTurn.ifBlank { "Please respond." }))
+                        }
+
+                        val stream =
+                            if (contentList.any { it !is Content.Text }) {
+                                try {
+                                    conv.sendMessageAsync(Contents.of(contentList), thinkingConfig = thinkingConfig)
+                                } catch (e: Throwable) {
+                                    logEngine("[WARN] Multimodal input rejected (${e.message}). Falling back to text.")
+                                    conv.sendMessageAsync(userTurn.ifBlank { "Please respond." }, thinkingConfig = thinkingConfig)
+                                }
+                            } else {
+                                conv.sendMessageAsync(userTurn.ifBlank { "Please respond." }, thinkingConfig = thinkingConfig)
+                            }
+                        stream.collect(processChunk)
+                        completedNormally = true
+                    } finally {
+                        activeConversation = null
+                        if (!completedNormally) {
+                            // Cancelled/failed mid-turn: native conversation state may be partial, drop cache.
+                            invalidateConversation(sessionId)
+                        } else {
+                            cachedSession?.let { cs ->
+                                val nextPrefix = historyPrefix + LiteRtSessionCache.TurnMessage(ChatConstants.ROLE_USER, userTurn)
+                                cs.historyDigests.clear()
+                                cs.historyDigests.add(LiteRtSessionCache.historyDigest(nextPrefix))
+                                cs.estimatedTokens += inputTokens + estimateTokenCount(outputText)
+                            }
+                        }
+                    }
+                }
+
+                if (inThinkingBlock) {
+                    outputText += "</think>"
+                    emit("</think>")
+                }
+                val now = System.currentTimeMillis()
+                val totalDurationSec = maxOf(0.01f, (now - startTime) / 1000.0f)
+                val decodeDurationSec = if (firstTokenTime > 0L) maxOf(0.01f, (now - firstTokenTime) / 1000.0f) else totalDurationSec
+                val outputTokens = maxOf(tokenCount, estimateTokenCount(outputText))
+                val tokPerSec = outputTokens / decodeDurationSec
+                val ttft = if (firstTokenTime > 0L) (firstTokenTime - startTime) else 0L
+
+                if (outputText.isBlank()) {
+                    throw IllegalStateException("Model response was empty")
+                }
+
+                onMetrics?.invoke(
+                    InferenceMetrics(
+                        tokensPerSec = tokPerSec,
+                        ttftMs = ttft,
+                        totalTokens = outputTokens,
+                        durationSec = totalDurationSec,
+                        backend = backendName,
+                    ),
+                )
+            } finally {
+                _isGenerating.value = false
+                if (previousPriority != null) {
+                    try {
+                        android.os.Process.setThreadPriority(previousPriority)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }.flowOn(Dispatchers.Default)
+
+    /**
      * Streaming generation. Emits response deltas as they are produced by the
-     * model. Initializes the engine on demand (with GPU -> CPU fallback).
+     * model. Initializes the engine on demand (with NPU -> GPU -> CPU fallback).
      */
     fun streamResponse(
         prompt: String,
@@ -584,71 +883,59 @@ class LiteRtEngineManager private constructor(
                 val candidateForVision = isVisionCandidate(params.modelPath)
                 val candidateForAudio = isAudioCandidate(params.modelPath)
 
-                try {
+                val chain = LiteRtSessionCache.backendFallbackChain(params.backend)
+                var initialized = false
+                var lastErr: Throwable? = null
+                for ((idx, candidateBackend) in chain.withIndex()) {
+                    val isFallback = idx > 0
                     val targetBackend =
-                        if (params.backend.equals("CPU", ignoreCase = true)) Backend.CPU() else Backend.GPU()
-                    val initTarget = if (targetBackend is Backend.GPU) "OpenCL GPU shader cache" else "CPU XNNPack engine"
-                    logEngine("[LiteRT Engine] Initializing $initTarget...")
-
-                    val initResult =
-                        initEngineInstance(
-                            modelPath = params.modelPath,
-                            targetBackend = targetBackend,
-                            tokenBudget = tokenBudget,
-                            tryVision = candidateForVision,
-                            tryAudio = candidateForAudio,
-                        )
-                    engine = initResult.engine
-                    activeBackend = params.backend
-                    activeRequestedBackend = params.backend
-                    activeTokenBudget = tokenBudget
-                    activeVisionSupported = initResult.visionSupported
-                    activeAudioSupported = initResult.audioSupported
-                    val initDuration = System.currentTimeMillis() - startInit
-                    val modalityBadges = buildString {
-                        if (initResult.visionSupported) append(" + Vision")
-                        if (initResult.audioSupported) append(" + Audio")
-                        if (!initResult.visionSupported && !initResult.audioSupported) append(" (Text Only)")
-                    }
-                    logEngine("[LiteRT Engine] ${params.backend}$modalityBadges Initialization Successful (${initDuration}ms)")
-                } catch (e: Exception) {
-                    if (!params.backend.equals("CPU", ignoreCase = true)) {
-                        logEngine("[WARN] GPU OpenCL rejected (${e.message ?: e.javaClass.simpleName}). Falling back to CPU (XNNPack)...")
-                        KLog.w("LiteRT", "GPU OpenCL rejected, falling back to CPU: ${e.message}")
-                        try {
-                            val initResult =
-                                initEngineInstance(
-                                    modelPath = params.modelPath,
-                                    targetBackend = Backend.CPU(),
-                                    tokenBudget = tokenBudget,
-                                    tryVision = candidateForVision,
-                                    tryAudio = candidateForAudio,
-                                )
-                            engine = initResult.engine
-                            activeBackend = "CPU (Fallback)"
-                            activeRequestedBackend = params.backend
-                            activeTokenBudget = tokenBudget
-                            activeVisionSupported = initResult.visionSupported
-                            activeAudioSupported = initResult.audioSupported
-                            val fallbackDuration = System.currentTimeMillis() - startInit
-                            val modalityBadges = buildString {
-                                if (initResult.visionSupported) append(" + Vision")
-                                if (initResult.audioSupported) append(" + Audio")
-                                if (!initResult.visionSupported && !initResult.audioSupported) append(" (Text Only)")
-                            }
-                            logEngine("[LiteRT Engine] CPU Fallback$modalityBadges Successful (${fallbackDuration}ms)")
-                        } catch (cpuEx: Exception) {
-                            val failMsg = "GPU and CPU initialization failed: ${cpuEx.message ?: cpuEx.javaClass.simpleName}"
-                            logEngine("[ERROR] $failMsg")
-                            KLog.e("LiteRT", failMsg, cpuEx)
-                            throw IllegalStateException("Failed to load LiteRT model ($failMsg)", cpuEx)
+                        when (candidateBackend) {
+                            ChatConstants.BACKEND_NPU -> Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir)
+                            ChatConstants.BACKEND_CPU -> Backend.CPU()
+                            else -> Backend.GPU()
                         }
-                    } else {
-                        val failMsg = "CPU initialization failed: ${e.message ?: e.javaClass.simpleName}"
-                        logEngine("[ERROR] $failMsg")
-                        KLog.e("LiteRT", failMsg, e)
-                        throw IllegalStateException("Failed to load LiteRT model ($failMsg)", e)
+                    val initTarget =
+                        when (candidateBackend) {
+                            ChatConstants.BACKEND_NPU -> "NPU accelerator"
+                            ChatConstants.BACKEND_CPU -> "CPU XNNPack engine"
+                            else -> "OpenCL GPU shader cache"
+                        }
+                    logEngine("[LiteRT Engine] Initializing $initTarget...")
+                    try {
+                        val initResult =
+                            initEngineInstance(
+                                modelPath = params.modelPath,
+                                targetBackend = targetBackend,
+                                tokenBudget = tokenBudget,
+                                tryVision = candidateForVision,
+                                tryAudio = candidateForAudio,
+                            )
+                        engine = initResult.engine
+                        activeBackend = if (isFallback) "$candidateBackend (Fallback)" else candidateBackend
+                        activeRequestedBackend = params.backend
+                        activeTokenBudget = tokenBudget
+                        activeVisionSupported = initResult.visionSupported
+                        activeAudioSupported = initResult.audioSupported
+                        val initDuration = System.currentTimeMillis() - startInit
+                        val modalityBadges = buildString {
+                            if (initResult.visionSupported) append(" + Vision")
+                            if (initResult.audioSupported) append(" + Audio")
+                            if (!initResult.visionSupported && !initResult.audioSupported) append(" (Text Only)")
+                        }
+                        logEngine("[LiteRT Engine] $activeBackend$modalityBadges Initialization Successful (${initDuration}ms)")
+                        initialized = true
+                        break
+                    } catch (e: Exception) {
+                        lastErr = e
+                        logEngine("[WARN] $candidateBackend rejected (${e.message ?: e.javaClass.simpleName}).")
+                        KLog.w("LiteRT", "$candidateBackend rejected: ${e.message}")
                     }
+                }
+                if (!initialized) {
+                    val failMsg = "All backends (${chain.joinToString(" -> ")}) failed: ${lastErr?.message ?: lastErr?.javaClass?.simpleName}"
+                    logEngine("[ERROR] $failMsg")
+                    KLog.e("LiteRT", failMsg, lastErr)
+                    throw IllegalStateException("Failed to load LiteRT model ($failMsg)", lastErr)
                 }
                 activeModelPath = params.modelPath
                 _activeBackendState.value = activeBackend
@@ -778,6 +1065,7 @@ class LiteRtEngineManager private constructor(
     }
 
     private fun unloadLocked() {
+        invalidateConversation(null)
         try {
             engine?.close()
             logEngine("[LiteRT Engine] Model unloaded from memory successfully.")

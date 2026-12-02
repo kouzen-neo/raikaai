@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 // Gitignored local.properties is also consulted for signing secrets, so a
@@ -146,7 +147,7 @@ dependencies {
     // Compose BOM (androidx) — material3 pinned like kzkt (M3 Expressive line)
     val composeBom = platform("androidx.compose:compose-bom:2026.01.01")
     implementation(composeBom)
-    implementation("androidx.compose.material3:material3:1.5.0-alpha25")
+    implementation("androidx.compose.material3:material3:1.5.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material:material-icons-extended")
@@ -189,7 +190,14 @@ dependencies {
     implementation("io.ktor:ktor-server-cio:3.5.2")
 
     // Google AI Edge LiteRT-LM (on-device LLM runtime)
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.0")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
+
+    // ML Kit GenAI Prompt API (optional AICore / Gemini Nano co-processor on supported devices)
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
+
+    // Jetpack AppFunctions (expose RaikaAI capabilities to Android's intelligence system)
+    implementation("androidx.appfunctions:appfunctions:1.0.0")
+    ksp("androidx.appfunctions:appfunctions-compiler:1.0.0")
 
     // Core Android
     implementation("androidx.core:core-ktx:1.15.0")

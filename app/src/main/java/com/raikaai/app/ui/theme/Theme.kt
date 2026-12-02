@@ -1,10 +1,12 @@
 package com.raikaai.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.luminance
 import com.materialkolor.PaletteStyle
 import com.materialkolor.rememberDynamicColorScheme
@@ -13,10 +15,10 @@ import com.materialkolor.rememberDynamicColorScheme
 val DefaultThemeColor = Color(0xFF00897B)
 
 /**
- * Consistent, high-contrast Material 3 theme powered by MaterialKolor.
- * Guarantees 100% proper Dark Mode, Light Mode, and Pure Black OLED palettes
- * across all Android OEMs (including MIUI / HyperOS) without color clashing or crashes.
+ * Consistent, high-contrast Material 3 Expressive theme powered by MaterialKolor.
+ * Strictly Light or Dark (+ Pure Black OLED) with expressive spring motion.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RaikaAITheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -34,8 +36,9 @@ fun RaikaAITheme(
             style = PaletteStyle.Neutral,
         )
 
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
         typography = AppTypography,
         content = content,
     )

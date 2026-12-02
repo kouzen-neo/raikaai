@@ -458,6 +458,11 @@ object RemoteAiClient {
      * Streams a chat completion. Messages with [RemoteChatMessage.imageDataUrls]
      * are sent in OpenAI multi-part format so vision-capable remote models can
      * read attached images.
+     *
+     * When [toolsJson] is non-empty, sends standard OpenAI `tools` definitions
+     * (`tool_choice: auto`) and parses streamed `delta.tool_calls` chunks into
+     * `<tool_call>` blocks. If the provider rejects `tools` with HTTP 400/422,
+     * automatically retries once without `tools`.
      */
     fun streamChat(
         baseUrl: String,
@@ -467,6 +472,7 @@ object RemoteAiClient {
         temperature: Float = com.raikaai.app.data.SamplingDefaults.REMOTE_TEMPERATURE,
         topP: Float = com.raikaai.app.data.SamplingDefaults.TOP_P,
         maxTokens: Int = 2048,
+        toolsJson: JSONArray? = null,
         onUsageTokens: ((completionTokens: Int) -> Unit)? = null,
         onFinishReason: ((finishReason: String) -> Unit)? = null,
     ): Flow<String> =
@@ -482,7 +488,7 @@ object RemoteAiClient {
             // Native tool-call markup (DeepSeek DSML) becomes <tool_call> blocks.
             val nativeFilter = NativeToolCalls.Filter()
 
-            val requestJson =
+            fun buildPayload(includeTools: Boolean): JSONObject =
                 JSONObject().apply {
                     put("model", model)
                     put("messages", buildMessagesJson(messages))
@@ -490,25 +496,28 @@ object RemoteAiClient {
                     put("top_p", topP.toDouble())
                     put("max_tokens", maxTokens)
                     put("stream", true)
+                    if (includeTools && toolsJson != null && toolsJson.length() > 0) {
+                        put("tools", toolsJson)
+                        put("tool_choice", "auto")
+                    }
                     // Ask for a final usage chunk (completion_tokens) so the
                     // client can report real token counts. Ignored by
                     // providers that do not support it.
                     put("stream_options", JSONObject().put("include_usage", true))
                 }
 
-            val reqBuilder =
-                Request.Builder()
-                    .url(url)
-                    .post(requestJson.toString().toRequestBody(JSON_MEDIA_TYPE))
-
-            RemoteProviders.authHeaders(baseUrl, apiKey).forEach { (k, v) -> reqBuilder.addHeader(k, v) }
-
+            var includeTools = toolsJson != null && toolsJson.length() > 0
             var response: okhttp3.Response? = null
             var attempts = 0
             val maxRetries = 3
             while (attempts < maxRetries) {
                 attempts++
                 try {
+                    val reqBuilder =
+                        Request.Builder()
+                            .url(url)
+                            .post(buildPayload(includeTools).toString().toRequestBody(JSON_MEDIA_TYPE))
+                    RemoteProviders.authHeaders(baseUrl, apiKey).forEach { (k, v) -> reqBuilder.addHeader(k, v) }
                     // Cancelling the coroutine also aborts a request that is
                     // still connecting or waiting for the first byte.
                     val call = RemoteTimeouts.client().newCall(reqBuilder.build())
@@ -527,6 +536,12 @@ object RemoteAiClient {
                     }
                     val code = resp.code
                     resp.close()
+                    if (includeTools && (code == 400 || code == 422)) {
+                        KLog.w("RemoteAiClient", "Provider returned HTTP $code with tools payload; retrying without tools...")
+                        includeTools = false
+                        attempts--
+                        continue
+                    }
                     if (code == 429 || code in 500..504) {
                         KLog.w("RemoteAiClient", "HTTP $code from provider, auto-retrying attempt $attempts/$maxRetries...")
                         if (attempts < maxRetries) {
@@ -564,6 +579,7 @@ object RemoteAiClient {
                 // A stream that ends with neither [DONE] nor a finish_reason
                 // was cut off (dropped connection); the caller marks it.
                 var sawDone = false
+                val toolAcc = OpenAiToolCallAccumulator()
                 try {
                     while (true) {
                         val line = reader.readBoundedLine() ?: break
@@ -582,19 +598,9 @@ object RemoteAiClient {
                                 val choices = chunkJson.optJSONArray("choices")
                                 if (choices != null && choices.length() > 0) {
                                     val firstChoice = choices.getJSONObject(0)
-                                    // finish_reason lives on the choice (sibling of
-                                    // delta), not inside delta. Remember the last
-                                    // non-blank one: providers send it on the
-                                    // final chunk ("stop" vs "length" tells who
-                                    // cut the reply: model or token cap).
                                     val fr = firstChoice.optString("finish_reason", "")
                                     if (fr.isNotBlank() && fr != "null") lastFinishReason = fr
                                     val delta = firstChoice.optJSONObject("delta")
-                                    // JSONObject.optString() turns JSON null into
-                                    // the literal string "null". Streaming
-                                    // providers commonly send null content in
-                                    // metadata chunks, so only accept actual
-                                    // String values here.
                                     val content = delta?.opt("content") as? String ?: ""
                                     val reasoning =
                                         (delta?.opt("reasoning_content") as? String)
@@ -621,6 +627,10 @@ object RemoteAiClient {
                                         val out = nativeFilter.push(content)
                                         if (out.isNotEmpty()) emit(out)
                                     }
+
+                                    delta?.optJSONArray("tool_calls")?.let { toolCalls ->
+                                        toolAcc.acceptDelta(toolCalls)
+                                    }
                                 }
                                 // Providers often send a final chunk carrying
                                 // token usage; prefer it over any estimate.
@@ -643,6 +653,15 @@ object RemoteAiClient {
                             inThinking = false
                         }
                         emit(nativeTail)
+                    }
+                    val streamedToolCalls = toolAcc.buildToolCallBlocks()
+                    if (streamedToolCalls.isNotEmpty()) {
+                        if (inThinking) {
+                            emit("</think>\n\n")
+                            inThinking = false
+                        }
+                        emittedChars += streamedToolCalls.length
+                        emit(streamedToolCalls)
                     }
                     if (inThinking) {
                         emit("</think>\n\n")
@@ -670,6 +689,55 @@ object RemoteAiClient {
 
     /** Rough token cost of one attached image, when the provider reports no usage. */
     private const val IMAGE_TOKEN_ESTIMATE = 800
+}
+
+/**
+ * Accumulates streamed OpenAI `delta.tool_calls` fragments (indexed by `index`)
+ * and formats complete calls into `<tool_call>` blocks for RaikaAI's unified loop.
+ */
+internal class OpenAiToolCallAccumulator {
+    private data class PartialTool(
+        var name: String = "",
+        val args: StringBuilder = StringBuilder(),
+    )
+
+    private val entries = linkedMapOf<Int, PartialTool>()
+
+    fun acceptDelta(toolCalls: JSONArray) {
+        for (i in 0 until toolCalls.length()) {
+            val item = toolCalls.optJSONObject(i) ?: continue
+            val idx = item.optInt("index", i)
+            val entry = entries.getOrPut(idx) { PartialTool() }
+            val fn = item.optJSONObject("function") ?: continue
+            val nameDelta = fn.opt("name") as? String
+            if (!nameDelta.isNullOrBlank()) {
+                entry.name += nameDelta
+            }
+            val argDelta = fn.opt("arguments") as? String
+            if (argDelta != null) {
+                entry.args.append(argDelta)
+            }
+        }
+    }
+
+    fun buildToolCallBlocks(): String {
+        if (entries.isEmpty()) return ""
+        val sb = StringBuilder()
+        for ((_, partial) in entries.entries.sortedBy { it.key }) {
+            val name = partial.name.trim()
+            if (name.isBlank()) continue
+            val rawArgs = partial.args.toString().trim()
+            val argsJson =
+                if (rawArgs.isBlank()) {
+                    "{}"
+                } else {
+                    runCatching { JSONObject(rawArgs).toString() }.getOrDefault("{}")
+                }
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append("<tool_call>{\"name\":").append(JSONObject.quote(name)).append(",\"arguments\":").append(argsJson).append("}</tool_call>")
+        }
+        return sb.toString()
+    }
 }
 
 /**

@@ -29,10 +29,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lan
@@ -228,7 +235,11 @@ fun ModelsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                listOf(ChatConstants.BACKEND_GPU to "GPU (OpenCL Snapdragon)", ChatConstants.BACKEND_CPU to "CPU (Arm NEON)").forEach { (be, label) ->
+                                listOf(
+                                    ChatConstants.BACKEND_NPU to "NPU (AI)",
+                                    ChatConstants.BACKEND_GPU to "GPU (OpenCL)",
+                                    ChatConstants.BACKEND_CPU to "CPU (NEON)",
+                                ).forEach { (be, label) ->
                                     val isSelected = settings.backend.equals(be, ignoreCase = true)
                                     Surface(
                                         onClick = { viewModel.setBackend(be) },
@@ -241,7 +252,7 @@ fun ModelsScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                             color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                         )
                                     }
@@ -438,16 +449,57 @@ fun ModelsScreen(
                                                                 Text("Unload", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                                             }
                                                         } else {
-                                                            Button(
-                                                                onClick = { viewModel.loadActiveModel() },
-                                                                enabled = !isLoadingModel,
-                                                                shape = RoundedCornerShape(10.dp),
-                                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                            ) {
-                                                                if (isLoadingModel) {
-                                                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                                                                } else {
-                                                                    Text("Load into Memory", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                                            var backendMenuOpen by remember { mutableStateOf(false) }
+                                                            @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+                                                            androidx.compose.foundation.layout.Box {
+                                                                SplitButtonLayout(
+                                                                    leadingButton = {
+                                                                        SplitButtonDefaults.LeadingButton(
+                                                                            onClick = { viewModel.loadActiveModel() },
+                                                                            enabled = !isLoadingModel,
+                                                                        ) {
+                                                                            if (isLoadingModel) {
+                                                                                LoadingIndicator(
+                                                                                    modifier = Modifier.size(16.dp),
+                                                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                                                )
+                                                                            } else {
+                                                                                Text("Load (${settings.backend})", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    trailingButton = {
+                                                                        SplitButtonDefaults.TrailingButton(
+                                                                            checked = backendMenuOpen,
+                                                                            onCheckedChange = { backendMenuOpen = it },
+                                                                            enabled = !isLoadingModel,
+                                                                        ) {
+                                                                            Icon(
+                                                                                Icons.Outlined.KeyboardArrowDown,
+                                                                                contentDescription = "Choose backend",
+                                                                                modifier = Modifier.size(SplitButtonDefaults.TrailingIconSize),
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                )
+                                                                DropdownMenu(
+                                                                    expanded = backendMenuOpen,
+                                                                    onDismissRequest = { backendMenuOpen = false },
+                                                                ) {
+                                                                    listOf(
+                                                                        ChatConstants.BACKEND_NPU to "Load on NPU",
+                                                                        ChatConstants.BACKEND_GPU to "Load on GPU (OpenCL)",
+                                                                        ChatConstants.BACKEND_CPU to "Load on CPU (NEON)",
+                                                                    ).forEach { (be, title) ->
+                                                                        DropdownMenuItem(
+                                                                            text = { Text(title) },
+                                                                            onClick = {
+                                                                                backendMenuOpen = false
+                                                                                viewModel.setBackend(be)
+                                                                                viewModel.loadActiveModel()
+                                                                            },
+                                                                        )
+                                                                    }
                                                                 }
                                                             }
                                                         }
