@@ -2,8 +2,7 @@ package com.raikaai.app.core.appfunctions
 
 import android.content.Context
 import androidx.annotation.RequiresApi
-import androidx.appfunctions.AppFunction
-import androidx.appfunctions.AppFunctionContext
+import androidx.appfunctions.AppFunctionDeclaration
 import androidx.appfunctions.AppFunctionService
 import androidx.appfunctions.AppFunctionServiceEntryPoint
 import com.raikaai.app.core.agent.AgentConfig
@@ -80,12 +79,10 @@ abstract class BaseRaikaAppFunctionService : AppFunctionService() {
      * Nothing is sent off the device.
      *
      * @param query The search query to match against imported local documents.
+     * @return Formatted matching excerpts from local documents.
      */
-    @AppFunction(isDescribedByKDoc = true)
-    suspend fun searchKnowledgeBase(
-        appFunctionContext: AppFunctionContext,
-        query: String,
-    ): String {
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun searchKnowledgeBase(query: String): String {
         val clean = RaikaAppFunctionHelpers.sanitizeQuery(query)
         if (clean.isEmpty()) return "Query cannot be empty."
         val hits = RagManager.getInstance(appCtx).search(clean, topK = 3)
@@ -96,12 +93,10 @@ abstract class BaseRaikaAppFunctionService : AppFunctionService() {
      * Save a durable fact or preference about the user into RaikaAI's MEMORY.md.
      *
      * @param fact Concise fact or preference to remember.
+     * @return Confirmation of the stored memory line.
      */
-    @AppFunction(isDescribedByKDoc = true)
-    suspend fun rememberFact(
-        appFunctionContext: AppFunctionContext,
-        fact: String,
-    ): String {
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun rememberFact(fact: String): String {
         val clean = RaikaAppFunctionHelpers.sanitizeFact(fact)
         if (clean.isEmpty()) return "Fact cannot be empty."
         val stored = AgentConfig.get(appCtx).remember(clean)
@@ -110,14 +105,14 @@ abstract class BaseRaikaAppFunctionService : AppFunctionService() {
 
     /**
      * Check the readiness of RaikaAI's on-device Linux workspace and local models.
+     *
+     * @return Human-readable status of Linux workspace and local model engine.
      */
-    @AppFunction(isDescribedByKDoc = true)
-    suspend fun getWorkspaceStatus(
-        appFunctionContext: AppFunctionContext,
-    ): String {
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun getWorkspaceStatus(): String {
         val app = appCtx as? android.app.Application
         val settingsRepo = SettingsRepository(appCtx)
-        val installedModels = LocalModelManager(appCtx).listInstalledModels().size
+        val installedModels = LocalModelManager(appCtx).getInstalledModels().size
         val engine = LiteRtEngineManager.getInstance(appCtx)
         val alpineReady =
             if (app != null) {
@@ -137,12 +132,10 @@ abstract class BaseRaikaAppFunctionService : AppFunctionService() {
      * Ask RaikaAI to answer a short prompt strictly on-device using AICore or the active LiteRT model.
      *
      * @param prompt The concise question or summarization instruction.
+     * @return Generated on-device answer or status message.
      */
-    @AppFunction(isDescribedByKDoc = true)
-    suspend fun askLocalAssistant(
-        appFunctionContext: AppFunctionContext,
-        prompt: String,
-    ): String {
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    suspend fun askLocalAssistant(prompt: String): String {
         val clean = RaikaAppFunctionHelpers.sanitizeQuery(prompt)
         if (clean.isEmpty()) return "Prompt cannot be empty."
         val engine = LiteRtEngineManager.getInstance(appCtx)

@@ -974,6 +974,7 @@ fun ChatDialogsHost(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
+                    val previewScope = rememberCoroutineScope()
                     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
                     HorizontalFloatingToolbar(
                         expanded = true,
@@ -984,7 +985,14 @@ fun ChatDialogsHost(
                             Icon(Icons.Outlined.Refresh, contentDescription = "Reload preview")
                         }
                         IconButton(onClick = {
-                            com.raikaai.app.util.FileSaver.saveText(context, entryFile, entryHtml)
+                            previewScope.launch {
+                                val saved = com.raikaai.app.util.FileSaver.saveToDownloads(context, entryFile, entryHtml)
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (saved != null) "Saved $saved" else "Save failed",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
                         }) {
                             Icon(Icons.Outlined.FileDownload, contentDescription = "Save HTML")
                         }
