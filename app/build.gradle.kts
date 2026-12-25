@@ -39,8 +39,8 @@ android {
         applicationId = "com.raikaai.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.5.6"
+        versionCode = 49
+        versionName = "0.5.7"
     }
 
     splits {
