@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.6] - 2026-12-25
+
+### Added
+- When the agent has to stop early, the reply now ends with the reason.
+- The notification says when Raika is waiting for your approval.
+- File edits show the new content or the changes before you approve them.
+
+### Changed
+- Remote replies can be longer. They were limited to 512 tokens, which cut most file writes in half.
+- Commands from the agent may run for 60 seconds, installs and builds for 5 minutes (was 30 seconds and 2 minutes). One turn can make up to 60 tool calls (was 30).
+- Auto mode: commands that can delete or send out personal files now ask instead of running. Full access asks for them each time as well.
+- Ask mode: reading phone storage or saved chats, saving to memory and stopping a server now ask first.
+- "Always" for an MCP tool is tied to the server's address, so you will be asked once more for tools you allowed before.
+- On-device models can use several MCP tools in one turn.
+
+### Fixed
+- The agent no longer stops halfway when a reply is cut off, the connection drops, a rate limit hits, a tool call is garbled, or it announces a step without doing it.
+- The agent can run the same test again after changing something; the second run used to be skipped.
+- "Always" now works for writing and editing files.
+- A tool call that was cut off could overwrite a file with nothing. It no longer runs.
+- Two chats asking for approval at the same time no longer cancel each other.
+- The API server, background work and model downloads stop cleanly when Android 15's daily background limit is reached, instead of crashing the app.
+- "Clear all history" also deletes the Markdown copies of your chats in `~/.raika/chats`.
+
+### Security
+- Text inside a file, command output or web page can no longer make the agent run a command.
+- A script named like a harmless command (`./ls`) no longer runs without asking.
+- An MCP server's token is no longer sent to a new address when the agent replaces that server, and an MCP tool can't take over a built-in tool's name.
+
 ## [0.5.5] - 2026-11-21
 
 ### Added
