@@ -29,11 +29,21 @@ object NativeToolCalls {
     private val CI = RegexOption.IGNORE_CASE
 
     /** Prefix of DeepSeek's DSML tags; empty for the plain Claude-style tags. */
-    private const val DSML = "(?:$BAR\\s*DSML\\s*$BAR\\s*)?"
+    private const val DSML_TAG = "(?:$BAR\\s*)+DSML\\s*(?:$BAR\\s*)+"
+    private const val DSML = "(?:$DSML_TAG)?"
 
     private val INVOKE = Regex("""<\s*${DSML}invoke\s+name\s*=\s*"([^"]+)"\s*>([\s\S]*?)<\s*/\s*${DSML}invoke\s*>""", CI)
     private val PARAM = Regex("""<\s*${DSML}parameter\s+name\s*=\s*"([^"]+)"(?:\s+string\s*=\s*"(true|false)")?\s*>([\s\S]*?)<\s*/\s*${DSML}parameter\s*>""", CI)
-    private val WRAPPER = Regex("""<\s*/?\s*${DSML}function_calls\s*>""", CI)
+    private val WRAPPER = Regex("""<\s*/?\s*function_calls\s*>""", CI)
+
+    /** A DSML call that never closes, because the reply was cut. */
+    private val DSML_CUT = Regex("""<\s*${DSML_TAG}invoke\s+name\s*=\s*"([^"]+)"[\s\S]*$""", CI)
+
+    /**
+     * Any DSML tag left once the calls are converted. The wrapper's name varies
+     * (function_calls, tool_calls, calls), so it is not matched by name.
+     */
+    private val DSML_LEFTOVER = Regex("""<\s*/?\s*$DSML_TAG[^<>\n]*>""", CI)
 
     private val V3_CALL = Regex(
         """<\s*${BAR}tool${SEP}call${SEP}begin${BAR}\s*>\s*(?:function)?\s*<\s*${BAR}tool${SEP}sep${BAR}\s*>\s*([^\n<]+?)\s*\n\s*```(?:json)?\s*\n?([\s\S]*?)\s*```\s*<\s*${BAR}tool${SEP}call${SEP}end${BAR}\s*>""",
@@ -69,7 +79,7 @@ object NativeToolCalls {
     /** Where a native block begins; the stream is held back from here on. */
     val START = Regex(
         listOf(
-            """<\s*${BAR}\s*DSML""",
+            """<\s*/?\s*(?:$BAR\s*)+DSML""",
             """<\s*${BAR}tool${SEP}calls${SEP}begin""",
             """<function_calls>""",
             """<invoke\s+name\s*=""",
@@ -87,6 +97,9 @@ object NativeToolCalls {
     private val LITERAL_MARKERS =
         listOf(
             "<|DSML",
+            "<||DSML",
+            "</|DSML",
+            "</||DSML",
             "<|tool_calls_begin",
             "<function_calls>",
             "<invoke name=",
@@ -106,6 +119,9 @@ object NativeToolCalls {
         asBareCall(text)?.let { return it }
         var out = text
         out = INVOKE.replace(out) { m -> block(m.groupValues[1], paramsToJson(m.groupValues[2])) }
+        // Left open on purpose: an unclosed block is how the agent sees a cut call.
+        out = DSML_CUT.replace(out) { m -> "<tool_call>{\"name\": ${JsonPrimitive(m.groupValues[1])}, \"arguments\": {" }
+        out = DSML_LEFTOVER.replace(out, "")
         out = WRAPPER.replace(out, "")
         out = V3_CALL.replace(out) { m -> block(m.groupValues[1].trim(), parseArgs(m.groupValues[2])) }
         out = V3_WRAPPER.replace(out, "")

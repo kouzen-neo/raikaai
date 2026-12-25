@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- DeepSeek's internal `DSML` tags no longer show up in the chat, and tool calls written with double bars now run instead of being ignored.
+- A DeepSeek tool call that was cut off is now recognized, so the agent can pick it up again.
+
 ## [0.5.6] - 2026-12-25
 
 ### Added

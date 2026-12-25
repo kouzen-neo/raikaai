@@ -135,6 +135,30 @@ class NativeToolCallsTest {
     }
 
     @Test
+    fun dsmlTagsNeverReachTheChat() {
+        for (bar in listOf("｜", "|", "｜｜", "||")) for (wrapper in listOf("function_calls", "tool_calls", "calls")) for (size in listOf(1, 3, 500)) {
+            fun tag(name: String) = "$bar" + "DSML$bar$name"
+            val call = "<${tag("invoke")} name=\"run_command\"><${tag("parameter")} name=\"command\" string=\"true\">ls</${tag("parameter")}></${tag("invoke")}>"
+            val label = "$bar $wrapper $size"
+
+            val out = stream("Next.\n<${tag(wrapper)}>\n$call\n</${tag(wrapper)}>\n<${tag(wrapper)}>\n</${tag(wrapper)}>", size)
+            assertEquals(label, "ls", calls(out).single().getAsJsonObject("arguments").get("command").asString)
+            assertFalse("$label: $out", out.contains("DSML") || out.contains("calls>"))
+
+            val stray = stream("Done.\n</${tag(wrapper)}>", size)
+            assertEquals(label, "Done.", stray.trim())
+        }
+    }
+
+    @Test
+    fun aCutDsmlCallIsSeenAsCut() {
+        val out = stream(dsml.substringBefore(" && git"), 3)
+        assertFalse(out, out.contains("DSML"))
+        assertEquals(0, calls(out).size)
+        assertTrue(out, com.raikaai.app.core.agent.AgentLoop.hasCutToolCall(out))
+    }
+
+    @Test
     fun streamingLlamaAndBareJson() {
         assertEquals(1, calls(stream("<|python_tag|>{\"name\": \"f\", \"parameters\": {\"a\": \"1\"}}", 4)).size)
         assertEquals(1, calls(stream("{\"name\": \"f\", \"parameters\": {\"a\": \"1\"}}", 3)).size)
