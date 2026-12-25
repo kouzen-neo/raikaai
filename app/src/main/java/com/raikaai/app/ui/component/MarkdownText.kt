@@ -26,6 +26,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.withLink
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bolt
@@ -764,6 +765,7 @@ private fun ToolCard(
             "action" -> Icons.Outlined.Bolt to "Action"
             "memory" -> Icons.Outlined.Psychology to "Remembered"
             "mcp" -> Icons.Outlined.Hub to "MCP"
+            "search" -> Icons.Outlined.Search to "Searched"
             else -> Icons.Outlined.Build to "Tool"
         }
 

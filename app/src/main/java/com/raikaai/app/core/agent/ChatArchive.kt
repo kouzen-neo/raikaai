@@ -64,5 +64,10 @@ object ChatArchive {
         File(base, "roleplay/$safeId.md").delete()
     }
 
+    /** Removes every copy, for "Clear all history". */
+    fun deleteAll(raikaHome: File) {
+        baseDir(raikaHome).deleteRecursively()
+    }
+
     private val THINK = Regex("<think>[\\s\\S]*?(</think>|$)")
 }

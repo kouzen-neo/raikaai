@@ -276,6 +276,43 @@ object NativeToolCalls {
     // ── streaming ────────────────────────────────────────────
 
     /**
+     * Collects OpenAI-style `delta.tool_calls`: the name comes first and the
+     * arguments follow as string pieces under the same index. Some gateways
+     * send calls this way even though the request lists no tools.
+     */
+    class DeltaCalls {
+        private class Part(val name: StringBuilder = StringBuilder(), val args: StringBuilder = StringBuilder())
+
+        private val parts = sortedMapOf<Int, Part>()
+
+        fun add(deltas: org.json.JSONArray) {
+            for (i in 0 until deltas.length()) {
+                val call = deltas.optJSONObject(i) ?: continue
+                val fn = call.optJSONObject("function") ?: continue
+                val part = parts.getOrPut(call.optInt("index", i)) { Part() }
+                // Some servers repeat the full name in every piece.
+                (fn.opt("name") as? String)?.let { if (part.name.toString() != it) part.name.append(it) }
+                when (val a = fn.opt("arguments")) {
+                    is String -> part.args.append(a)
+                    is org.json.JSONObject -> part.args.append(a.toString())
+                }
+            }
+        }
+
+        /** Unfinished arguments stay an unclosed block, so the caller sees the cut. */
+        fun toBlocks(): String =
+            parts.values.filter { it.name.isNotEmpty() }.joinToString("") { p ->
+                val raw = p.args.toString().trim()
+                val complete = raw.isEmpty() || runCatching { JsonParser.parseString(raw).isJsonObject }.getOrDefault(false)
+                if (complete) {
+                    "\n" + block(p.name.toString(), parseArgs(raw))
+                } else {
+                    "\n<tool_call>{\"name\": ${JsonPrimitive(p.name.toString())}, \"arguments\": $raw"
+                }
+            }
+    }
+
+    /**
      * Passes text through, but once a native block starts it holds everything
      * back until the stream ends, then emits the converted `<tool_call>` text.
      * A trailing fragment that might still turn into a start marker is held for

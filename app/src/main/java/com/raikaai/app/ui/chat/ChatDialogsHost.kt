@@ -411,7 +411,7 @@ fun ChatDialogsHost(
             },
             confirmButton = {
                 Row {
-                    TextButton(onClick = { viewModel.approveMcpAlways() }) { Text("Always") }
+                    if (mcpApprovalReq.canAlwaysAllow) TextButton(onClick = { viewModel.approveMcpAlways() }) { Text("Always") }
                     TextButton(onClick = { viewModel.respondMcpApproval(true) }) { Text(stringResource(R.string.chat_mcp_allow)) }
                 }
             },
@@ -435,7 +435,7 @@ fun ChatDialogsHost(
                         modifier = Modifier.size(22.dp),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Run in Linux Environment?")
+                    Text(containerApprovalReq.title)
                 }
             },
             text = {
@@ -443,23 +443,26 @@ fun ChatDialogsHost(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        "The AI wants to run this command in the Alpine sandbox (files limited to /workspace):",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (containerApprovalReq.note.isNotBlank()) {
+                        Text(
+                            containerApprovalReq.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = containerApprovalReq.command,
+                            text = listOf(containerApprovalReq.command, containerApprovalReq.detail)
+                                .filter { it.isNotBlank() }.joinToString("\n\n"),
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                             modifier = Modifier
                                 .padding(8.dp)
-                                .heightIn(max = 180.dp)
+                                .heightIn(max = 260.dp)
                                 .verticalScroll(rememberScrollState()),
                         )
                     }
@@ -467,7 +470,7 @@ fun ChatDialogsHost(
             },
             confirmButton = {
                 Row {
-                    TextButton(onClick = { viewModel.approveContainerAlways() }) { Text("Always") }
+                    if (containerApprovalReq.alwaysKey != null) TextButton(onClick = { viewModel.approveContainerAlways() }) { Text("Always") }
                     TextButton(onClick = { viewModel.respondContainerApproval(true) }) { Text(stringResource(R.string.chat_mcp_allow)) }
                 }
             },

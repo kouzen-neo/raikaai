@@ -481,6 +481,8 @@ object RemoteAiClient {
             var responded = false
             // Native tool-call markup (DeepSeek DSML) becomes <tool_call> blocks.
             val nativeFilter = NativeToolCalls.Filter()
+            // Structured `delta.tool_calls` arrive in pieces, next to the text.
+            val structuredCalls = NativeToolCalls.DeltaCalls()
 
             val requestJson =
                 JSONObject().apply {
@@ -590,6 +592,7 @@ object RemoteAiClient {
                                     val fr = firstChoice.optString("finish_reason", "")
                                     if (fr.isNotBlank() && fr != "null") lastFinishReason = fr
                                     val delta = firstChoice.optJSONObject("delta")
+                                    delta?.optJSONArray("tool_calls")?.let { structuredCalls.add(it) }
                                     // JSONObject.optString() turns JSON null into
                                     // the literal string "null". Streaming
                                     // providers commonly send null content in
@@ -647,6 +650,8 @@ object RemoteAiClient {
                     if (inThinking) {
                         emit("</think>\n\n")
                     }
+                    val structured = structuredCalls.toBlocks()
+                    if (structured.isNotEmpty()) emit(structured)
                     if (lastFinishReason.isNotBlank()) {
                         onFinishReason?.invoke(lastFinishReason)
                     } else if (sawDone) {
@@ -678,6 +683,8 @@ object RemoteAiClient {
  * Keeps a leading system message and then the most recent messages that fit
  * within [windowTokens] minus [reserveTokens] headroom for the reply. The
  * newest message is always kept, even if it alone exceeds the budget.
+ * [pinnedIndex] marks the user's request of an agent turn: it stays in even
+ * when newer tool results push it out, so the model keeps knowing its task.
  * Pure function — token counts are supplied by the caller.
  */
 internal fun capMessagesToWindow(
@@ -685,6 +692,7 @@ internal fun capMessagesToWindow(
     tokenCounts: List<Int>,
     windowTokens: Int,
     reserveTokens: Int,
+    pinnedIndex: Int = -1,
 ): List<RemoteChatMessage> {
     if (messages.isEmpty() || tokenCounts.size != messages.size) return messages
     val budget = (windowTokens - reserveTokens).coerceAtLeast(1)
@@ -694,12 +702,24 @@ internal fun capMessagesToWindow(
     val systemTokens = if (hasSystem) tokenCounts.first() else 0
     val rest = if (hasSystem) messages.drop(1) else messages
     val restCounts = if (hasSystem) tokenCounts.drop(1) else tokenCounts
+    val pin = pinnedIndex - (if (hasSystem) 1 else 0)
+    // A request that fills the window by itself cannot be pinned.
+    val pinCost = restCounts.getOrNull(pin)?.takeIf { pinnedIndex >= 0 && it <= (budget - systemTokens) / 2 }
+    val room = budget - systemTokens - (pinCost ?: 0)
     val kept = ArrayDeque<RemoteChatMessage>()
     var used = 0
+    var oldest = rest.size
     for (i in rest.indices.reversed()) {
-        if (used + restCounts[i] > budget - systemTokens && kept.isNotEmpty()) break
+        val cost = if (pinCost != null && i == pin) 0 else restCounts[i]
+        if (used + cost > room && kept.isNotEmpty()) break
         kept.addFirst(rest[i])
-        used += restCounts[i]
+        used += cost
+        oldest = i
+    }
+    if (pinCost != null && pin < oldest) {
+        // Roles must alternate: the request is followed by an assistant turn.
+        while (kept.size > 1 && kept.first().role != "assistant") kept.removeFirst()
+        kept.addFirst(rest[pin])
     }
     return if (systemMsg != null && systemTokens <= budget) {
         listOf(systemMsg) + kept.toList()

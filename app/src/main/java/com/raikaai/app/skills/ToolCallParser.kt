@@ -212,6 +212,31 @@ object ToolCallParser {
         return null
     }
 
+    /**
+     * Every tool call in one model reply, in order. Pass only text the model
+     * wrote, never rendered tool output. Calls inside a thinking block count
+     * only when there is none outside it, otherwise discarded drafts would run.
+     */
+    fun parseGenericCalls(text: String, max: Int = 20): List<GenericToolCall> {
+        val outside = text.replace(THINK_BLOCK, "")
+        for (source in listOf(outside, text).distinct()) {
+            var rest = source
+            val calls = mutableListOf<GenericToolCall>()
+            while (calls.size < max) {
+                val call = collectBodies(rest) ?: break
+                val at = rest.indexOf(call.rawCallText)
+                if (call.rawCallText.isEmpty() || at < 0) break
+                rest = rest.removeRange(at, at + call.rawCallText.length)
+                calls += call
+            }
+            if (calls.isNotEmpty()) return calls
+        }
+        return emptyList()
+    }
+
+    private val THINK_BLOCK =
+        Regex("<(think|thinking|thought)(?:\\s[^>]*)?>[\\s\\S]*?</\\1>", RegexOption.IGNORE_CASE)
+
     private fun collectBodies(targetText: String): GenericToolCall? {
         if (targetText.isBlank()) return null
         val bodies = mutableListOf<Pair<String, String>>()

@@ -53,7 +53,26 @@ Models that write tool calls in their own native format (DeepSeek, Qwen, Llama, 
 gpt-oss, Claude-style) are translated to the app's `<tool_call>` form as the reply arrives
 (`core/remote/NativeToolCalls.kt`), so open-weight models work too.
 
-The agent loop runs tool after tool until the task is done. Tool calls show up as cards in
+The agent loop runs tool after tool until the task is done. With a remote model
+(`ui/chat/AgentTurn.kt`) it keeps going when a reply goes wrong:
+
+- A reply cut by the token limit, or by a dropped connection inside a tool call, is resumed. A
+  half-written call never runs.
+- Network errors and rate limits are retried after 3, 10 and 30 seconds.
+- A tool call that can't be read, an unknown tool name, an empty reply, or "now I'll fix it"
+  without a call is reported back to the model, up to three times in a row.
+- The same command may run again after something changed (test, fix, test). Without a change it
+  runs twice, a file read once.
+- One turn makes at most 60 tool calls (8 rounds on-device).
+
+If it has to stop early, the reply ends with the reason. Agent replies may use up to 4096 tokens
+(a quarter of the context window on small models), even when the general reply limit is lower.
+
+Tool calls are only read from what the model itself wrote. Text in a file, command output or web
+page is never run as a call. Built-in tools keep their names: when an MCP server has a tool with
+the same name, call it as `Server/tool`.
+
+Tool calls show up as cards in
 the chat; **Settings → Terminal → Tool details** sets how much they show (Quiet, Normal,
 Full).
 
@@ -68,7 +87,8 @@ MCP servers come in two kinds:
 
 Add them in **Agent → MCP** with **+**, or ask Raika ("install the context7 MCP"). Enabled
 servers connect when the app starts. MCP tool calls ask for approval (Allow, Always for that
-tool, or Deny) unless the permission level is Full access.
+tool, or Deny) unless the permission level is Full access. "Always" belongs to that server at its
+current address. When a server is replaced by one at another address, its saved token is removed.
 
 ## Permissions
 
@@ -76,12 +96,17 @@ Set in **Settings → Terminal → Permission** or with `/permission`.
 
 | Level | Behaviour |
 |---|---|
-| **Ask** | Raika asks before every command that changes something. |
-| **Auto** | Commands run without asking; destructive ones are blocked. |
-| **Full access** | Commands and MCP tools run without asking; destructive commands still ask once. |
+| **Ask** | Raika asks before everything that changes something, including file edits (with a preview), saving to memory and stopping a server, and before reading phone storage or saved chats. |
+| **Auto** | Commands run without asking. Commands that can delete or send out personal files still ask; wiping the system, `/workspace` or `/sdcard` is blocked. |
+| **Full access** | Commands and MCP tools run without asking. Commands that can delete or send out personal files, or wipe a system folder, still ask each time. |
 
 `/permission allow <command>` always allows one specific command. Approval prompts only close
-through their buttons; tapping outside or pressing back does not deny them.
+through their buttons; tapping outside or pressing back does not deny them. When two chats need
+approval at once, the second waits for the first.
+
+These checks read the command text. A script that Raika writes and then runs counts as one
+ordinary command, so in Auto it can do whatever the Linux environment can reach. Keep phone
+storage off unless a task needs it.
 
 ## Slash commands
 

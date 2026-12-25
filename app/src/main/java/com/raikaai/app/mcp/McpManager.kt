@@ -36,6 +36,20 @@ class McpManager private constructor(private val appContext: Context) {
 
         private val SERVER_LIST_TYPE = object : TypeToken<List<McpServerConfig>>() {}.type
 
+        /**
+         * Finds the tool a model asked for. "Server/tool" names one server's
+         * tool; the plain name returns the first match.
+         */
+        internal fun resolveTool(tools: List<McpTool>, name: String): McpTool? =
+            tools.find { "${it.serverName}/${it.name}".equals(name, ignoreCase = true) }
+                ?: tools.find { it.name.equals(name, ignoreCase = true) }
+
+        /** Name to show the model: qualified when the plain one is taken. */
+        internal fun promptName(tool: McpTool, tools: List<McpTool>, isBuiltIn: (String) -> Boolean): String {
+            val taken = isBuiltIn(tool.name) || tools.count { it.name.equals(tool.name, ignoreCase = true) } > 1
+            return if (taken) "${tool.serverName}/${tool.name}" else tool.name
+        }
+
         fun serversToJson(servers: List<McpServerConfig>): String =
             McpJson.gson.toJson(servers)
 
@@ -56,6 +70,9 @@ class McpManager private constructor(private val appContext: Context) {
 
     private val mutex = Mutex()
     private val clients = mutableMapOf<String, McpClient>()
+
+    /** Address and token each cached client was built with. */
+    private val clientTargets = mutableMapOf<String, Triple<String, String, String>>()
     private val clientLock = Any()
 
     private val _servers = MutableStateFlow<List<McpServerConfig>>(emptyList())
@@ -94,9 +111,12 @@ class McpManager private constructor(private val appContext: Context) {
 
     private fun clientFor(server: McpServerConfig): McpClient =
         synchronized(clientLock) {
+            val target = Triple(server.url, server.command, server.authToken)
             val existing = clients[server.id]
-            if (existing != null) return existing
+            if (existing != null && clientTargets[server.id] == target) return existing
             // Rebuild if the endpoint/auth changed since the client was cached.
+            existing?.close()
+            clientTargets[server.id] = target
             McpClient(server, stdioLauncher).also { clients[server.id] = it }
         }
 
@@ -107,7 +127,7 @@ class McpManager private constructor(private val appContext: Context) {
     }
 
     fun findTool(name: String): McpTool? =
-        allEnabledTools().find { it.name.equals(name, ignoreCase = true) }
+        resolveTool(allEnabledTools(), name)
 
     /** Discovers tools on one server, updating cache + error state. */
     suspend fun refreshTools(server: McpServerConfig): List<McpTool> =

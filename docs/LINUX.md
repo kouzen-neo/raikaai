@@ -29,7 +29,7 @@ root is needed. It installs on first launch without a download.
   allowed; that is not an outage. Test with `curl -sI https://example.com`.
 - **No services.** There is no systemd. Start servers in the background (`&`); the app detaches
   them and shows a preview link when a port opens.
-- Commands from the agent time out after 30 to 120 seconds; long builds belong in the terminal.
+- Commands from the agent time out after 60 seconds (installs, builds and downloads after 5 minutes); longer jobs run in the background or in the terminal.
 
 ## Reset
 

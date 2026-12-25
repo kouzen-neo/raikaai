@@ -106,6 +106,9 @@ data class McpCallRequest(
     val arguments: JsonObject = JsonObject(),
 ) {
     val argumentsJson: String get() = McpJson.gson.toJson(arguments)
+
+    /** Adding a server is always decided one by one. */
+    val canAlwaysAllow: Boolean get() = toolName != "add_mcp_server"
 }
 
 /** Result of an MCP `tools/call`. */

@@ -410,8 +410,8 @@ fun SettingsScreen(
                                 icon = Icons.Outlined.Security,
                                 title = "Permission",
                                 description = when {
-                                    settings.containerFullAccess -> "Full access: commands and MCP tools run without asking; destructive commands still ask once"
-                                    settings.containerYolo -> "Auto: commands run without asking; destructive ones are blocked"
+                                    settings.containerFullAccess -> "Full access: commands and MCP tools run without asking; risky ones still ask each time"
+                                    settings.containerYolo -> "Auto: commands run without asking; deleting or sending personal files still asks, wiping everything is blocked"
                                     else -> "Ask: Raika asks before each Linux command"
                                 },
                                 bottomContent = {

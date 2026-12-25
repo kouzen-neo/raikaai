@@ -102,13 +102,18 @@ fun isValidServePort(port: Int): Boolean {
 }
 
 /**
- * Fase 2 policy gate (pure function, no Android deps so it is unit-testable).
- * - DENY: destructive or untrusted-source installs.
- * - ASK: package managers that pull arbitrary code (pip/npm), big packages,
- *   or third-party repos.
- * - ALLOW: small official Alpine packages.
+ * Policy gate (pure function, no Android deps so it is unit-testable).
+ * - DENY: wipes the system, the workspace or phone storage, or installs from
+ *   an untrusted source. Only Full access may run it, after one explicit OK.
+ * - CONFIRM: may destroy or send out personal files. Asks in every mode, and
+ *   "Always" does not apply.
+ * - ASK: anything else that can change state. Runs without asking in Auto.
+ * - ALLOW: read-only commands inside Linux and small official packages.
+ *
+ * It reads the command text only: a script the agent wrote and then runs is
+ * judged as one ASK command. Phone storage is out of reach unless mounted.
  */
-enum class InstallPolicy { ALLOW, ASK, DENY }
+enum class InstallPolicy { ALLOW, ASK, CONFIRM, DENY }
 
 private val allowlistedApkPackages = setOf(
     "curl", "jq", "sqlite", "ffmpeg", "python3", "py3-pip",
@@ -119,9 +124,59 @@ private val allowlistedApkPackages = setOf(
 private val safeReadonlyBinaries = setOf(
     "ls", "cat", "pwd", "whoami", "uname", "echo", "df", "free",
     "uptime", "hostname", "date", "printenv", "id", "arch",
-    "fastfetch", "neofetch", "screenfetch", "lsblk", "du", "wc",
-    "head", "tail", "which", "lsb_release",
+    "lsblk", "du", "wc", "head", "tail", "which", "lsb_release",
 )
+
+/** Harmless on their own, but their options can run other commands. */
+private val safeWithoutArgs = setOf("fastfetch", "neofetch", "screenfetch")
+
+/** Folders without personal data; anything else outside /workspace asks. */
+private val publicDirs = setOf("workspace", "etc", "usr", "bin", "sbin", "lib", "opt", "tmp", "var", "home")
+
+/**
+ * True when every argument of a read-only command stays inside /workspace or
+ * the plain Linux folders. Phone storage, Raika's home (chats, memory), /proc
+ * and paths climbing out with ".." must ask first.
+ */
+private fun readsOnlyPublicPaths(args: List<String>): Boolean =
+    args.all { raw ->
+        val arg = raw.replace("\"", "").replace("'", "")
+        when {
+            arg.split('/').contains("..") || arg.startsWith("~") -> false
+            arg.startsWith("-") -> !arg.contains('/')
+            arg.startsWith("/") -> arg.trimStart('/').substringBefore('/').let { it.isEmpty() || it in publicDirs }
+            else -> true
+        }
+    }
+
+private val PERSONAL_PATH = Regex("""/sdcard|/storage\b|\bsdcard\b|/root\b|(?:^|[\s"'=(:])~|\$\{?HOME\b|\.raika\b""")
+
+/** Words that delete, overwrite or move files, in a shell or a one-line script. */
+private val REMOVES_FILES =
+    Regex("""\b(?:rm|rmdir|unlink|shred|truncate|mv|rmtree|removedirs|rmSync|unlinkSync|rimraf|os\.remove|rm_rf|FileUtils)\b|-delete\b|--delete\b|\bdd\b.*\bof=""")
+
+private val SENDS_DATA = Regex("""\b(?:curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|ftp|rsync|telnet)\b""")
+
+/** find/xargs deletes, whose targets are not visible in the command. */
+private val BULK_DELETE = Regex("""\bfind\b.*(?:-delete\b|-exec(?:dir)?\s+\S*\brm\b)|\bxargs\b.*\brm\b""", RegexOption.DOT_MATCHES_ALL)
+
+private val RM_CALL = Regex("""(?:^|[\s;|&("'`/])rm\s+([^;&|\n]*)""")
+
+/** `rm -r` on a wildcard, the current or a parent folder, or a variable. */
+private fun hasOpenEndedRecursiveRm(cmd: String): Boolean =
+    RM_CALL.findAll(cmd).any { m ->
+        val tokens = m.groupValues[1].split(Regex("\\s+")).map { it.trim('"', '\'', ')', '`') }.filter { it.isNotEmpty() }
+        val recursive = tokens.any { it == "--recursive" || (it.startsWith("-") && !it.startsWith("--") && it.contains('r', ignoreCase = true)) }
+        recursive && tokens.filterNot { it.startsWith("-") }.any { t ->
+            t == "." || t == "./" || t.startsWith("*") || t.startsWith("./*") || t == "/" || t.split('/').contains("..") ||
+                t.contains('$') || t.contains('`') || t.trimEnd('/', '*') == "/workspace"
+        }
+    }
+
+private fun needsConfirmation(cmd: String): Boolean {
+    if (hasOpenEndedRecursiveRm(cmd) || BULK_DELETE.containsMatchIn(cmd)) return true
+    return PERSONAL_PATH.containsMatchIn(cmd) && (REMOVES_FILES.containsMatchIn(cmd) || SENDS_DATA.containsMatchIn(cmd))
+}
 
 /** Shell metacharacters that can smuggle side effects into "read-only" calls. */
 private val shellOperators = setOf(";", "&", "|", "`", "$", "(", ")", "<", ">", "\\", "\n")
@@ -369,6 +424,8 @@ private fun hasUntrustedRepository(cmd: String): Boolean {
         val repoUrl = when {
             tok.startsWith("--repository=") -> tok.removePrefix("--repository=")
             tok == "--repository" || tok == "-X" -> tokens.getOrNull(i + 1).orEmpty()
+            // apk also takes the address attached to the flag; curl's -XPOST is not one.
+            tok.startsWith("-X") && tok.contains("://") -> tok.removePrefix("-X")
             else -> continue
         }.trim('\'', '"')
         if (!repoUrl.startsWith("https://dl-cdn.alpinelinux.org/")) return true
@@ -382,11 +439,14 @@ fun installPolicyFor(command: String): InstallPolicy {
     // Destructive patterns are never auto-run.
     if (DESTRUCTIVE_RM_REGEX.containsMatchIn(cmd) || cmd.contains("--allow-untrusted")) return InstallPolicy.DENY
     if (hasUntrustedRepository(cmd)) return InstallPolicy.DENY
+    if (needsConfirmation(cmd)) return InstallPolicy.CONFIRM
     val hasShellOp = shellOperators.any { op -> cmd.contains(op) }
     // Single safe read-only invocation with plain args: no prompt fatigue.
     val parts = cmd.split(Regex("\\s+"))
-    val base = parts.first().substringAfterLast("/")
-    if (!hasShellOp && base in safeReadonlyBinaries) {
+    // Only the system's own binary counts: "./ls" or "/workspace/x/cat" is a script.
+    val base = parts.first().removePrefix("/usr/bin/").removePrefix("/bin/")
+    if (!hasShellOp && base in safeWithoutArgs && parts.size == 1) return InstallPolicy.ALLOW
+    if (!hasShellOp && base in safeReadonlyBinaries && readsOnlyPublicPaths(parts.drop(1))) {
         return InstallPolicy.ALLOW
     }
     // Arbitrary code managers always ask.
