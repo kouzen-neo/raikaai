@@ -750,6 +750,16 @@ class ModelDownloadService : Service() {
         }
     }
 
+    /**
+     * Android 15+ allows about 6 hours a day for this service type and crashes
+     * the app when it does not stop then. onDestroy cancels what is left.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w("ModelDownloadService", "Daily background time used up; stopping downloads")
+        stopForegroundNotification()
+        stopSelf()
+    }
+
     override fun onDestroy() {
         activeDownloads.values.forEach { handle ->
             handle.cancelled.set(true)

@@ -267,7 +267,7 @@ class ChatServerService : Service() {
         // Delegate to the shared helper so the LAN-address rules stay in one place.
         NetworkUtils.getLocalIpAddress(this) ?: "0.0.0.0"
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(text: String, ongoing: Boolean = true): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP }
         val openPendingIntent =
             PendingIntent.getActivity(
@@ -292,18 +292,18 @@ class ChatServerService : Service() {
             .setContentTitle("RaikaAI local server")
             .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setOngoing(true)
+            .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPendingIntent)
             .addAction(R.mipmap.ic_launcher, "Stop", stopPendingIntent)
             .build()
     }
 
-    private fun updateNotification(text: String) {
+    private fun updateNotification(text: String, ongoing: Boolean = true) {
         try {
             if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) return
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            manager?.notify(NOTIFICATION_ID, buildNotification(text))
+            manager?.notify(NOTIFICATION_ID, buildNotification(text, ongoing))
         } catch (e: Exception) {
             Log.e("ChatServerService", "Failed to update notification", e)
         }
@@ -314,6 +314,23 @@ class ChatServerService : Service() {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {
         }
+    }
+
+    /**
+     * Android 15+ allows about 6 hours a day for this service type and crashes
+     * the app when it does not stop then.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        KLog.w("ChatServerService", "Daily background time used up; stopping the server")
+        setWasRunning(this, false)
+        OpenAiServer.stop()
+        try {
+            // Keep the last notification so the user sees why the server is gone.
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+        } catch (_: Exception) {
+        }
+        updateNotification("Stopped: Android's daily background limit was reached. Open RaikaAI to start it again.", ongoing = false)
+        stopSelf()
     }
 
     override fun onDestroy() {

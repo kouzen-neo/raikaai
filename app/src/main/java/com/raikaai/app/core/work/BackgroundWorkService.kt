@@ -62,6 +62,15 @@ class BackgroundWorkService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Android 15+ allows about 6 hours a day for this service type and crashes
+     * the app when it does not stop then. Work goes on unprotected.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        KLog.w("BackgroundWork", "Daily background time used up; stopping the service")
+        stopSelf()
+    }
+
     override fun onDestroy() {
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         wakeLock = null
