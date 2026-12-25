@@ -38,7 +38,7 @@ Legacy `LITECHAT_*` / `litechat.*` names are accepted as fallback.
 ## CI
 
 `.github/workflows/build-apk.yml` builds the arm64-v8a release APK on manual
-dispatch (needs the secrets above). Android 37 platform is shimmed from 36 —
+dispatch, tags and releases, after the unit tests pass (needs the secrets above). Android 37 platform is shimmed from 36 —
 see comments in the workflow.
 
 ## Project layout

@@ -39,6 +39,9 @@ jobs:
           cp -r "$ANDROID_HOME/platforms/android-36" "$ANDROID_HOME/platforms/android-37"
           ls "$ANDROID_HOME/platforms/"
 
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
       - name: Decode release keystore
         if: env.KEYSTORE_BASE64 != ''
         env:
@@ -58,6 +61,7 @@ jobs:
         run: |
           mkdir -p release-apks
           TAG="${GITHUB_REF_NAME:-v0.1.1}"
+          TAG="${TAG//\//-}" # branch names may contain slashes
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release-apks/RaikaAI-${TAG}-arm64-v8a.apk"
           ls -lh release-apks/
           cd release-apks
